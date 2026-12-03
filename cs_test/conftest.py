@@ -13,7 +13,7 @@ bi-api 反代（测试环境）：
 - BI_TOKEN                 客服账号的 BI 登录 token（X-Chat-admin），缺省取 BI_TOKEN
 
 通用：
-- CS_MEMBER_HTTP_BASE_URL  http-gateway 地址，用来测 /cs/v1 未登录被拒绝
+- CS_MEMBER_HTTP_BASE_URL  http-gateway 地址，用来测 /cs/v1 未登录被拒绝（没配时用 IM_HTTP_BASE_URL）
 - CS_ALLOW_WRITE=1         允许写测试环境数据（只做幂等的状态回写），默认只读
 - CS_RUN_UNIT=1            运行单元自测（go test / node --test），默认不跑
 - CS_IM_REPO / CS_BI_WEB_REPO / CS_BI_API_REPO   本地仓库路径
@@ -26,7 +26,7 @@ bi-api 反代（测试环境）：
 import pytest
 
 from cs_test.client import BI_PREFIX, GATEWAY_PREFIX, CsBiClient
-from cs_test.settings import env
+from cs_test.settings import env, member_http
 
 WRONG_TOKEN = "cs-selftest-wrong-internal-token"
 
@@ -110,9 +110,9 @@ def wrong_secret_client(cs_mode):
 
 @pytest.fixture(scope="session")
 def member_base_url():
-    url = env("CS_MEMBER_HTTP_BASE_URL")
+    url = member_http()[0]
     if not url:
-        pytest.skip("未配置 CS_MEMBER_HTTP_BASE_URL（http-gateway 地址）")
+        pytest.skip("未配置 CS_MEMBER_HTTP_BASE_URL 或 IM_HTTP_BASE_URL（http-gateway 地址）")
     return url.rstrip("/")
 
 

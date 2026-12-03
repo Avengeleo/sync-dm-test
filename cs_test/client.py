@@ -46,6 +46,29 @@ class CsBiClient(BaseClient):
     def config_agents(self, auth=True):
         return self.get(f"{self.prefix}/config/agents", auth=auth)
 
+    # ── 接待操作（会话由会员发第一条消息创建，见 tests/test_07_member_flow.py）──
+
+    def session(self, session_id):
+        return self.get(f"{self.prefix}/sessions/{session_id}")
+
+    def timeline(self, user_id, before_seq=0, limit=20):
+        """对话区：按用户跨会话往前翻，msgs 的 body 是明文 BMessage 的 Base64。"""
+        params = {"limit": limit}
+        if before_seq:
+            params["beforeSeq"] = before_seq
+        return self.get(f"{self.prefix}/users/{user_id}/timeline", params=params)
+
+    def reply(self, session_id, body_b64, client_msg_id, msg_type=1):
+        """客服回复：body_b64 是明文 BMessage 的 Base64（cs_test.member_crypto.bi_reply_body）。"""
+        return self.post(f"{self.prefix}/sessions/{session_id}/messages",
+                         json={"clientMsgId": client_msg_id, "msgType": msg_type, "body": body_b64})
+
+    def read_session(self, session_id, read_seq):
+        return self.post(f"{self.prefix}/sessions/{session_id}/read", json={"readSeq": read_seq})
+
+    def end(self, session_id):
+        return self.post(f"{self.prefix}/sessions/{session_id}/end", json={})
+
     def internal_me(self, internal_token):
         """bi-api 内部接口，只在 bi-api 模式下有意义（assistant-gateway 不提供这个路径）。"""
         return self.get(

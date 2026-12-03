@@ -6,7 +6,10 @@
 
 覆盖范围（与 CASES.md 中的“单元”列对应）：
 - sync-dm-im：crypto-srv 统一 TEA 转换、http-gateway /cs/v1、assistant-gateway BI 与 WS、
-  assistant-srv 的 cryptoclient 与 conf；配置了 CS_TEST_MONGO_URI / CS_TEST_REDIS_ADDR 时再跑 biz、store
+  assistant-srv 的 cryptoclient 与 conf、assistant-job 超时扫描、im-common 版本门槛、
+  im-gateway 私人助理上行与下发；配置了 CS_TEST_MONGO_URI / CS_TEST_REDIS_ADDR 时再跑 biz、store
+  （assistant-srv/biz 的 acceptance_test.go 按验收 3、7～11、13、14 逐条写好，需要 Mongo 副本集和 Redis）
+- assistant-job 的 Mongo 用例在没配 CS_TEST_MONGO_URI 时由 go test 自己跳过，其余照常跑
 - sync-bi-web：csCenter（mapping、csCenter）与 CsConsole（连接层、消息、httpService、logic）的 node --test
 - sync-bi-api：admin/handler/cs_proxy（需要本地检出含该目录的分支，否则 skip）
 """
@@ -22,9 +25,11 @@ from cs_test.settings import env, repo
 
 pytestmark = [pytest.mark.cs, pytest.mark.cs_unit]
 
-IM_REPO = repo("CS_IM_REPO", r"C:\Users\bryan\PycharmProjects\sync-dm-im")
-BI_WEB_REPO = repo("CS_BI_WEB_REPO", r"C:\Users\bryan\PycharmProjects\sync-bi-web")
-BI_API_REPO = repo("CS_BI_API_REPO", r"C:\Users\bryan\PycharmProjects\sync-bi-api")
+# 缺省取 sync-dm-test 的同级目录（各仓库并排检出），Windows 和 macOS 都适用
+_WORKSPACE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+IM_REPO = repo("CS_IM_REPO", os.path.join(_WORKSPACE, "sync-dm-im"))
+BI_WEB_REPO = repo("CS_BI_WEB_REPO", os.path.join(_WORKSPACE, "sync-bi-web"))
+BI_API_REPO = repo("CS_BI_API_REPO", os.path.join(_WORKSPACE, "sync-bi-api"))
 NODE_BIN = env("CS_NODE_BIN") or shutil.which("node") or "node"
 
 # sync-dm-im 每个服务是独立 module，要在服务目录里执行 go test。
@@ -35,6 +40,10 @@ GO_IM_PKGS = [
     ("assistant-gateway", "./handler/..."),
     ("assistant-srv", "./cryptoclient/..."),
     ("assistant-srv", "./conf/..."),
+    ("assistant-job", "./job/..."),           # 超时扫描、补分配；Mongo 用例没配环境变量时自己跳过
+    ("im-common", "./gate/..."),              # 下行门槛：超签和通配 2.31.0、上架 1.5.6
+    ("im-gateway", "./handler/im/..."),       # 会员上行 0x7001/0x7003/0x7005/0x7007 解析和回包
+    ("im-gateway", "./handler/mq/..."),       # 下行 0x7002/0x7004/0x7006/0x7008 门控和转发
 ]
 GO_IM_DB_PKGS = [
     ("assistant-srv", "./biz/..."),

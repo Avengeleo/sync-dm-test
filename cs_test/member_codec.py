@@ -2,6 +2,8 @@
 
 字段号和类型与 sync-dm-im/im-common/proto/assistantsrv/assistant_client.proto 保持一致。
 只覆盖自测需要的消息：CsSummary、CsMsgBySeq、CsRead、CsMute 及其依赖的 CsMsg、CsCipher。
+长连接帧体（0x7001～0x7008）的消息见 SCHEMA 后半段，字段号来自 im-common/proto/app/im.cs.proto、
+im.msg.proto（MESChat 等）和 dm-common/utils/tea_encrypt/tea_proto/tea.proto（BContent、BMessage）。
 编码按字段号升序输出，和 protoc --encode 的结果逐字节一致（见 tests/test_04_member_codec.py 的参考向量）。
 
 用法：
@@ -18,7 +20,7 @@ CS_MSG_TYPE = {
     "CS_VOICE_MSG": 4, "CS_VIDEO_MSG": 5, "CS_SYSTEM_MSG": 10,
 }
 
-# 字段：名字 -> (字段号, 类型)。类型：int32 / int64 / uint32 / bool / string / bytes / enum / map / 消息名 / repeated 消息名
+# 字段：名字 -> (字段号, 类型)。类型：int32 / int64 / uint32 / uint64 / bool / string / bytes / enum / map / 消息名 / repeated 消息名
 SCHEMA = {
     "CsCipher": {
         "keyVersion": (1, "string"),
@@ -99,7 +101,78 @@ SCHEMA = {
         "msg": (2, "string"),
         "mute": (3, "bool"),
     },
+    # ── 长连接帧体（im.cs.proto），外层是单聊的 MESChat 封装 ──
+    "MESChat": {
+        "sToId": (1, "int64"),
+        "sFromId": (2, "int64"),
+        "sMsgId": (3, "string"),
+        "msgType": (4, "uint32"),
+        "msgTime": (5, "uint64"),
+        "encrypt": (6, "uint32"),
+        "sContent": (7, "bytes"),
+        "extend": (10, "string"),
+        "encryptVersion": (11, "string"),
+        "parentMsgId": (12, "string"),
+    },
+    "MESChatAck": {
+        "sUserId": (1, "int64"),
+        "sMsgId": (2, "string"),
+        "sendtime": (3, "uint64"),
+        "errcode": (4, "enum"),
+    },
+    "MESChatDeliveredAck": {  # CS_MSG_DELIVER_ACK（0x7003）直接用它
+        "sFromId": (1, "int64"),
+        "sToId": (2, "int64"),
+        "sMsgId": (3, "string"),
+        "msgTime": (4, "uint64"),
+    },
+    "CsChat": {  # CS_CHAT（0x7001）
+        "chat": (1, "MESChat"),
+        "contentType": (2, "enum"),
+        "lang": (3, "string"),
+        "clientVersion": (4, "string"),
+    },
+    "CsChatAck": {  # CS_CHAT_ACK（0x7002）
+        "ack": (1, "MESChatAck"),
+        "seq": (2, "uint64"),
+    },
+    "CsMsgDeliver": {  # CS_MSG_DELIVER（0x7004）
+        "chat": (1, "MESChat"),
+        "seq": (2, "uint64"),
+        "unread": (3, "uint32"),
+        "sysCode": (4, "enum"),
+        "contentType": (5, "enum"),
+    },
+    "CsRead": {  # CS_READ（0x7005）
+        "readSeq": (1, "uint64"),
+    },
+    "CsReadAck": {  # CS_READ_ACK（0x7006）
+        "readSeq": (1, "uint64"),
+        "unread": (2, "uint32"),
+        "errcode": (3, "enum"),
+    },
+    "CsFocus": {  # CS_FOCUS（0x7007）
+        "open": (1, "bool"),
+    },
+    "CsUnreadDeliver": {  # CS_UNREAD_DELIVER（0x7008）
+        "readSeq": (1, "uint64"),
+        "unread": (2, "uint32"),
+    },
+    # ── 混合密文（tea.proto）：会员上行的 MESChat.sContent 是 BContent 序列化 ──
+    "BContent": {
+        "secretKey": (1, "bytes"),   # RSA 加密后的 TEA 密钥
+        "cipherData": (2, "bytes"),  # TEA 加密后的 BMessage
+    },
+    "BMessage": {  # 只列自测用到的字段
+        "contentType": (1, "uint32"),  # 1 文本 2 图片 4 语音 6 文件
+        "content": (2, "string"),
+    },
 }
+
+# 私人助理消息在 MESChat.msgType 里的取值（im.cs.proto，暂定 12；服务端目前不校验）
+CS_CHAT_MSG_TYPE = 12
+# CsSysCode（assistant_client.proto）：会员能收到的系统提示类别
+CS_SYS_CODE = {"CS_SYS_NONE": 0, "CS_SYS_WELCOME": 1, "CS_SYS_END": 2, "CS_SYS_SAVED": 3}
 
 _VARINT, _FIXED64, _LEN, _FIXED32 = 0, 1, 2, 5
 
@@ -138,7 +211,7 @@ def _tag(num, wire):
 
 
 def _encode_scalar(num, typ, value, out):
-    if typ in ("int32", "int64", "uint32", "enum"):
+    if typ in ("int32", "int64", "uint32", "uint64", "enum"):
         if value:
             out += _tag(num, _VARINT) + _varint(int(value))
     elif typ == "bool":
@@ -163,7 +236,7 @@ def encode(msg_name, values):
         if name not in values or values[name] is None:
             continue
         value = values[name]
-        if typ in ("int32", "int64", "uint32", "enum", "bool", "string", "bytes"):
+        if typ in ("int32", "int64", "uint32", "uint64", "enum", "bool", "string", "bytes"):
             _encode_scalar(num, typ, value, out)
         elif typ == "map":
             for k, v in sorted(value.items()):
@@ -194,7 +267,7 @@ def _to_int64(v):
 
 
 def _default(typ):
-    if typ in ("int32", "int64", "uint32", "enum"):
+    if typ in ("int32", "int64", "uint32", "uint64", "enum"):
         return 0
     if typ == "bool":
         return False
@@ -231,7 +304,7 @@ def decode(msg_name, buf):
                 result[name] = _to_int64(raw)
             elif typ == "bool":
                 result[name] = bool(raw)
-            else:  # uint32 / enum
+            else:  # uint32 / uint64 / enum
                 result[name] = raw
         elif wire == _LEN:
             length, pos = _read_varint(buf, pos)
@@ -288,4 +361,5 @@ def _skip(buf, pos, wire):
     raise ValueError(f"unsupported wire type {wire}")
 
 
-__all__ = ["encode", "decode", "SCHEMA", "CS_DIRECTION", "CS_SENDER_TYPE", "CS_MSG_TYPE"]
+__all__ = ["encode", "decode", "SCHEMA", "CS_DIRECTION", "CS_SENDER_TYPE", "CS_MSG_TYPE",
+           "CS_CHAT_MSG_TYPE", "CS_SYS_CODE"]

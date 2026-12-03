@@ -1,11 +1,11 @@
 """会员侧 /cs/v1 实际调用（protobuf，需要真实会员 token）。
 
-需要：
+需要（CS_MEMBER_* 没配时复用 im_test 的 IM_HTTP_BASE_URL、IM_TOKEN、IM_USER_ID）：
 - CS_MEMBER_HTTP_BASE_URL   http-gateway 地址
 - CS_MEMBER_TOKEN           会员 token（Authorization 的 token 部分）
 - CS_MEMBER_USER_ID         会员 userId（Authorization 的 userId 部分）
 
-没配则 skip。写操作（mute）需要 CS_ALLOW_WRITE=1，并且只做幂等回写。
+都没配则 skip。写操作（mute）需要 CS_ALLOW_WRITE=1，并且只做幂等回写。
 
 对应验收：3（只打开不建会话：summary 不建接待）、6（历史按 seq 连续、未读）、
 21（附件地址鉴权的入口在 /cs/v1/file/url，这里不覆盖）。
@@ -14,18 +14,16 @@
 import pytest
 
 from cs_test.client import CsMemberClient
-from cs_test.settings import env
+from cs_test.settings import member_http
 
 pytestmark = [pytest.mark.cs]
 
 
 @pytest.fixture(scope="session")
 def member_client():
-    url = env("CS_MEMBER_HTTP_BASE_URL")
-    token = env("CS_MEMBER_TOKEN")
-    uid = env("CS_MEMBER_USER_ID")
+    url, token, uid = member_http()
     if not (url and token and uid):
-        pytest.skip("需要 CS_MEMBER_HTTP_BASE_URL、CS_MEMBER_TOKEN、CS_MEMBER_USER_ID")
+        pytest.skip("需要 CS_MEMBER_HTTP_BASE_URL、CS_MEMBER_TOKEN、CS_MEMBER_USER_ID（或 IM_HTTP_BASE_URL、IM_TOKEN、IM_USER_ID）")
     return CsMemberClient(url, token, uid)
 
 

@@ -10,8 +10,10 @@ cs_test/
 ├── README.md               # 本文件
 ├── CASES.md                # 35 条验收对照、6 条端到端流程、单元清单
 ├── settings.py             # 环境变量读取
-├── client.py               # CsBiClient（客服 BI 接口）、CsMemberClient（会员 /cs/v1，protobuf）
-├── member_codec.py         # 会员侧 protobuf 手写编解码（字段号与 assistant_client.proto 一致）
+├── client.py               # CsBiClient（客服 BI 接口，含回复、已读、结束）、CsMemberClient（会员 /cs/v1，protobuf）
+├── member_codec.py         # 会员侧 protobuf 手写编解码（/cs/v1 消息 + 长连接帧体 + BContent、BMessage）
+├── member_crypto.py        # 会员上行密文：TEA + RSA PKCS#1 v1.5（纯 Python，已和 crypto-srv 交叉验证）
+├── member_ws.py            # CsWsClient：在 im_test 的 ImWsClient 上加 0x7001～0x7008
 ├── conftest.py             # fixtures：bi_client、super_client、anon_client、wrong_secret_client、member_base_url、allow_write
 ├── scripts/
 │   └── start_local_stack.ps1   # 本地拉起 etcd、kafka、assistant-srv、assistant-gateway（幂等）
@@ -21,6 +23,8 @@ cs_test/
     ├── test_03_member_auth.py    # 会员 /cs/v1 未登录 401（黑盒）
     ├── test_04_member_codec.py   # protobuf 编解码，参考字节来自 protoc（离线，无需服务）
     ├── test_05_member_live.py    # 会员 /cs/v1 实际调用，需要会员 token
+    ├── test_06_member_ws_codec.py  # 长连接帧体、TEA、RSA、会员密文、CsWsClient 收发（离线，无需服务）
+    ├── test_07_member_flow.py    # 会员 ↔ 客服完整往返 + 版本门控（测试环境，需 CS_ALLOW_WRITE=1）
     └── test_10_unit_repos.py     # 调用 go test / node --test（单元，需 CS_RUN_UNIT=1）
 ```
 
@@ -68,11 +72,15 @@ $env:CS_ALLOW_WRITE="1"          # 可选：幂等写
 | `CS_SUPER_ADMIN_ID` | 超级管理员 ID（读配置） | 同 `CS_ADMIN_ID` |
 | `CS_BI_BASE_URL` / `BI_BASE_URL` | bi-admin 地址 | bi 模式用 |
 | `BI_TOKEN` | 客服 BI token（X-Chat-admin） | bi 模式必填 |
-| `CS_MEMBER_HTTP_BASE_URL` | http-gateway 地址 | 没有则会员用例 skip |
-| `CS_MEMBER_TOKEN` / `CS_MEMBER_USER_ID` | 会员登录态（Authorization: token:userId） | test_05 skip |
+| `CS_MEMBER_HTTP_BASE_URL` | http-gateway 地址 | 取 `IM_HTTP_BASE_URL`，都没有则会员用例 skip |
+| `CS_MEMBER_TOKEN` / `CS_MEMBER_USER_ID` | 会员登录态（Authorization: token:userId） | 取 `IM_TOKEN` / `IM_USER_ID` |
+| `CS_MEMBER_WS_URL` | im-gateway 的 WS 地址（test_07） | 取 `IM_WS_URL` |
+| `CS_MEMBER_CLIENT_TYPE` | test_07 会员连接的端类型 | `2`（H5，不受版本门控） |
+| `CS_MEMBER_APP_VERSION` / `CS_MEMBER_CHANNEL_TYPE` | test_07 登录带的版本号、渠道 | `IM_NEW_APP_VERSION` 或 `9.9.9` / 不上报 |
+| `CS_FLOW_TIMEOUT` | test_07 等下行的秒数 | `10` |
 | `CS_ALLOW_WRITE` | 设为 `1` 才执行写操作 | 关闭 |
 | `CS_RUN_UNIT` | 设为 `1` 才执行单元自测 | 关闭 |
-| `CS_IM_REPO` / `CS_BI_WEB_REPO` / `CS_BI_API_REPO` | 本地仓库路径 | 工作区默认目录 |
+| `CS_IM_REPO` / `CS_BI_WEB_REPO` / `CS_BI_API_REPO` | 本地仓库路径 | sync-dm-test 的同级目录 |
 | `CS_NODE_BIN` | node 可执行文件 | PATH 里的 node |
 | `CS_TEST_MONGO_URI`、`CS_TEST_REDIS_ADDR` | assistant-srv biz/store 单元测试 | 没有则跳过这两个包 |
 
@@ -88,6 +96,25 @@ $env:CS_ALLOW_WRITE="1"          # 可选：幂等写
 $env:CS_RUN_UNIT="1"; .venv\Scripts\python.exe -m pytest -m cs_unit        # 单元自测
 ```
 
+macOS / Linux 把 `.venv\Scripts\python.exe` 换成 `.venv/bin/python`，环境变量写在命令前面，例如：
+
+```
+CS_RUN_UNIT=1 CS_TEST_MONGO_URI='mongodb://127.0.0.1:27118/?replicaSet=rsconv' CS_TEST_REDIS_ADDR=127.0.0.1:6399 \
+  .venv/bin/python -m pytest cs_test/tests/test_10_unit_repos.py
+```
+
+### 测试环境跑会员完整往返（test_07）
+
+前置：develop 已部署（im-gateway、http-gateway、assistant-srv、assistant-gateway；bi 模式还要 bi-api），
+`.env` 里 im_test 的 `IM_WS_URL`、`IM_HTTP_BASE_URL`、`IM_TOKEN`、`IM_USER_ID` 已填，
+客服账号在线（status=1）且没满。然后：
+
+```
+CS_ALLOW_WRITE=1 .venv/bin/python -m pytest cs_test/tests/test_07_member_flow.py -v
+```
+
+会员会发几条带 `[cs-selftest]` 前缀的文字，用例结束时把自己开的接待结束掉。会话进了待接入或分给了别的客服时 skip。
+
 ## 约定
 
 - 黑盒用例只读为主，写操作必须带 `cs_write` 标记并检查 `CS_ALLOW_WRITE`。
@@ -100,5 +127,5 @@ $env:CS_RUN_UNIT="1"; .venv\Scripts\python.exe -m pytest -m cs_unit        # 单
 - **本机 VPN 网卡导致服务间不通**：go-micro 把服务注册为 `10.0.0.12`（`sgvpn` 网卡地址），本机对这个地址的连接超时。`CS_LOCAL_ADVERTISE=127.0.0.1` 让 assistant-srv 注册回环地址后解决。不要在仓库里改 go-micro。
 - **Kafka 必须有**：assistant-srv 启动时无条件订阅 `go.micro.topic.assistant.dispatch`，即使 `cs.dispatch.mode: inline` 也一样。
 - **Windows 上 Kafka 的 .bat 脚本会报“输入行太长”**：改用 `java -cp "libs\*" kafka.Kafka server.properties` 启动。
-- **会员 /cs/v1 需要 identify 服务校验 token**，本地没有这套用户体系，所以 test_05 只能在有会员 token 的环境跑。
+- **会员 /cs/v1 和长连接都需要 identify 服务校验 token**，本地没有这套用户体系，所以 test_03、test_05、test_07 只能在测试环境跑（会员配置可直接复用 im_test 的 `IM_*`）。
 - **health 端口 6061 冲突**只是日志告警，不影响 RPC。
