@@ -1,0 +1,104 @@
+# cs_test · 私人助理（专属客服）一期自测
+
+对应需求：`docs-im/专属客服11-19/02-需求拆分与任务清单.md`，35 条验收。
+每条验收与流程的覆盖状态见 [CASES.md](CASES.md)。
+
+## 目录
+
+```
+cs_test/
+├── README.md               # 本文件
+├── CASES.md                # 35 条验收对照、6 条端到端流程、单元清单
+├── settings.py             # 环境变量读取
+├── client.py               # CsBiClient（客服 BI 接口）、CsMemberClient（会员 /cs/v1，protobuf）
+├── member_codec.py         # 会员侧 protobuf 手写编解码（字段号与 assistant_client.proto 一致）
+├── conftest.py             # fixtures：bi_client、super_client、anon_client、wrong_secret_client、member_base_url、allow_write
+├── scripts/
+│   └── start_local_stack.ps1   # 本地拉起 etcd、kafka、assistant-srv、assistant-gateway（幂等）
+└── tests/
+    ├── test_01_bi_auth.py        # 未登录、错误内部密钥被拒绝（黑盒）
+    ├── test_02_bi_workbench.py   # 工作台读接口 + 配置读取；幂等写需 CS_ALLOW_WRITE=1（黑盒）
+    ├── test_03_member_auth.py    # 会员 /cs/v1 未登录 401（黑盒）
+    ├── test_04_member_codec.py   # protobuf 编解码，参考字节来自 protoc（离线，无需服务）
+    ├── test_05_member_live.py    # 会员 /cs/v1 实际调用，需要会员 token
+    └── test_10_unit_repos.py     # 调用 go test / node --test（单元，需 CS_RUN_UNIT=1）
+```
+
+## 成功码
+
+私人助理接口返回 `code = 0`（assistant-gateway 的 `CodeOK`），不是其它 BI 接口的 `200`。
+所有断言统一用 `cs_test.client.CS_OK`。
+
+## 两种访问方式
+
+| 方式 | 入口 | 鉴权 | 用途 |
+|---|---|---|---|
+| gateway 直连 | `CS_GATEWAY_BASE_URL`（如 `http://127.0.0.1:3810`），路径 `/cs/admin/v1/*` | 头 `X-Cs-Internal-Token` + `X-Cs-Admin-Id`，超级管理员再加 `X-Cs-Super-Admin: 1` | 本地自测 |
+| bi-api 反代 | `CS_BI_BASE_URL` 或 `BI_BASE_URL`，路径 `/admin/cs/admin/v1/*` | 头 `X-Chat-admin`（BI token） | 测试环境 |
+
+两个都配时优先 gateway 直连。bi-api 这一层（反代、内部 `/me` 校验）目前只能在测试环境跑，本地还没有起 bi-api。
+
+## 本地联调（已验证）
+
+1. 启动依赖：MongoDB rs0（27017）、Redis（6379）。
+2. 构建二进制（只在 `C:\Users\bryan\tools\cs-local` 下，不改仓库）：
+   - `assistant-srv-local.exe`：用 `-modfile` 替换 go-micro 为本地补丁副本（`util/addr/addr.go` 支持 `CS_LOCAL_ADVERTISE`），原因见下方“已知问题”。
+   - `assistant-gateway.exe`：`go build -mod=mod`，构建后 `go.sum` 是 gitignore 的，`go.mod` 不变。
+3. 启动：`powershell -ExecutionPolicy Bypass -File cs_test\scripts\start_local_stack.ps1`（幂等，已在运行的跳过）。
+4. 跑自测：
+
+```
+$env:CS_GATEWAY_BASE_URL="http://127.0.0.1:3810"
+$env:CS_INTERNAL_TOKEN="cs-local-selftest-internal-token"
+$env:CS_ADMIN_ID="1001"          # 客服账号，需先用超级管理员身份绑定
+$env:CS_SUPER_ADMIN_ID="1000"
+$env:CS_ALLOW_WRITE="1"          # 可选：幂等写
+.venv\Scripts\python.exe -m pytest -m cs
+```
+
+绑定客服（超级管理员）：`POST /cs/admin/v1/config/agents`，头 `X-Cs-Super-Admin: 1`，JSON 体 `{"adminId":1001,"nicknames":{"zh-CN":"...","en":"..."},"capacity":5}`。注意 Windows PowerShell 的 `Set-Content -Encoding UTF8` 会写 BOM，导致 JSON 解析失败，写文件时要去掉 BOM。
+
+## 环境变量
+
+| 变量 | 用途 | 缺省 |
+|---|---|---|
+| `CS_GATEWAY_BASE_URL` | assistant-gateway 直连地址 | 没有则走 bi-api |
+| `CS_INTERNAL_TOKEN` | 与 gateway 的 `admin.internalToken` 相同 | gateway 模式必填 |
+| `CS_ADMIN_ID` | 客服 BI 账号 ID | gateway 模式必填 |
+| `CS_SUPER_ADMIN_ID` | 超级管理员 ID（读配置） | 同 `CS_ADMIN_ID` |
+| `CS_BI_BASE_URL` / `BI_BASE_URL` | bi-admin 地址 | bi 模式用 |
+| `BI_TOKEN` | 客服 BI token（X-Chat-admin） | bi 模式必填 |
+| `CS_MEMBER_HTTP_BASE_URL` | http-gateway 地址 | 没有则会员用例 skip |
+| `CS_MEMBER_TOKEN` / `CS_MEMBER_USER_ID` | 会员登录态（Authorization: token:userId） | test_05 skip |
+| `CS_ALLOW_WRITE` | 设为 `1` 才执行写操作 | 关闭 |
+| `CS_RUN_UNIT` | 设为 `1` 才执行单元自测 | 关闭 |
+| `CS_IM_REPO` / `CS_BI_WEB_REPO` / `CS_BI_API_REPO` | 本地仓库路径 | 工作区默认目录 |
+| `CS_NODE_BIN` | node 可执行文件 | PATH 里的 node |
+| `CS_TEST_MONGO_URI`、`CS_TEST_REDIS_ADDR` | assistant-srv biz/store 单元测试 | 没有则跳过这两个包 |
+
+敏感值（token、密钥）只放 `.env` 或环境变量，不要写进代码。本地 `internalToken` 只是联调用的占位值。
+
+## 运行
+
+在 `sync-dm-test` 根目录执行（使用项目自带的 `.venv`）：
+
+```
+.venv\Scripts\python.exe -m pytest -m cs                       # 黑盒 + 离线编解码；没配环境变量时黑盒 skip
+.venv\Scripts\python.exe -m pytest cs_test/tests/test_04_member_codec.py   # 只跑离线编解码，不需要任何服务
+$env:CS_RUN_UNIT="1"; .venv\Scripts\python.exe -m pytest -m cs_unit        # 单元自测
+```
+
+## 约定
+
+- 黑盒用例只读为主，写操作必须带 `cs_write` 标记并检查 `CS_ALLOW_WRITE`。
+- 没有配置环境变量的用例会 skip，不会失败。
+- 单元自测调用各仓库已有的 `_test.go` / `.test.js`，本仓库不重复实现。
+- 会员侧编解码的正确性以 protoc 的输出为准（`test_04` 里的参考字节）。
+
+## 已知问题
+
+- **本机 VPN 网卡导致服务间不通**：go-micro 把服务注册为 `10.0.0.12`（`sgvpn` 网卡地址），本机对这个地址的连接超时。`CS_LOCAL_ADVERTISE=127.0.0.1` 让 assistant-srv 注册回环地址后解决。不要在仓库里改 go-micro。
+- **Kafka 必须有**：assistant-srv 启动时无条件订阅 `go.micro.topic.assistant.dispatch`，即使 `cs.dispatch.mode: inline` 也一样。
+- **Windows 上 Kafka 的 .bat 脚本会报“输入行太长”**：改用 `java -cp "libs\*" kafka.Kafka server.properties` 启动。
+- **会员 /cs/v1 需要 identify 服务校验 token**，本地没有这套用户体系，所以 test_05 只能在有会员 token 的环境跑。
+- **health 端口 6061 冲突**只是日志告警，不影响 RPC。

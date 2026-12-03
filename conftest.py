@@ -22,6 +22,7 @@ _SUITE_MARKERS = {
     "dm_api_test": "dm_api",
     "dm_im_test": "dm_im",
     "im_test": "im",
+    "cs_test": "cs",
 }
 
 
