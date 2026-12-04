@@ -1,7 +1,7 @@
 # 私人助理（专属客服）一期 · develop 环境部署配置清单（给运维）
 
 范围：develop 环境首次部署私人助理需要的新增服务、已有服务的配置改动、基础设施准备和部署后检查。
-依据：`sync-dm-im/docs/06-整体架构与接入方案.md` 第 9 节、各服务 `config.example.yaml`、代码里的配置结构。
+依据：`sync-dm-im/docs/06-整体架构与接入方案.md` 第 9 节、各服务 `config.example.yaml`、代码里的配置结构、`sync-dm-im/Jenkinsfile_dev`。
 
 > 文中 `<...>` 是需要运维按环境填写的值，没有写真实密钥。样例里的 `127.0.0.1` 都要改成 develop 环境地址。
 > 标 **【待确认】** 的是代码或文档里还没有定论、需要运维或负责人给结论的项。
@@ -17,7 +17,12 @@
 | assistant-gateway | `go.micro.srv.im.assistantgateway` | HTTP/WS `:3810`（`assistantGatewayHttp.addr`） | 同上 |
 
 三个服务都用环境变量 `DM_MODE` 选择 `config-{DM_MODE}.yaml`，没设则读 `config.yaml`。
-assistant-srv 可用环境变量 `PROMETHEUS_PORT` 暴露 `/metrics`，`HEALTH_PORT` 指定健康检查端口。
+三个服务都可用环境变量 `HEALTH_PORT` 指定健康检查端口；只有 assistant-srv 可用 `PROMETHEUS_PORT` 暴露 `/metrics`。
+
+**构建和部署要新建**（现有流水线里没有这三个服务）
+- `Jenkinsfile_dev`、`Jenkinsfile_new-dev` 的服务列表、镜像名映射（`SERVICE_IMAGE_MAP`）、pod 名映射（`SERVICE_POD_MAP`）都没有这三个服务，要加进去或另建任务。
+- 构建方式和现有服务一样：在服务目录 `make build`（产物名就是目录名），再 `docker build`。三个服务的 `go.mod` 用 `replace` 指向同仓库的 `../im-common` 和 `../../dm-common`，要在完整检出的仓库里构建。
+- 要新建 ECR 仓库和 EKS 部署；配置文件按 crypto-srv 现在的方式提供（Dockerfile 都是 `COPY config*.yaml ./`）。
 
 **已有服务要更新版本或加配置**
 
@@ -25,13 +30,13 @@ assistant-srv 可用环境变量 `PROMETHEUS_PORT` 暴露 `/metrics`，`HEALTH_P
 |---|---|---|
 | encrypt-srv、user-srv | sync-dm-api | 新增私人助理统一 TEA 密钥；user-srv 加配置 `assistant.key_uid`，并先建表 |
 | crypto-srv | sync-dm-im | 新增 CsStoredToPlain、CsPlainToStored 等接口；加配置 `assistant.key_uid` |
-| bi-api（admin） | sync-bi-api | 必须用 develop 构建（含 `cs_proxy`）；加配置 `AssistantGatewayCfg`；开通客服角色和菜单 |
+| bi-api（admin） | sync-bi-api | 必须用 develop 构建（含 `cs_proxy`）；加配置 `AssistantGatewayCfg`；客服 WS `/admin/cs/ws` 要能过代理，见 4.6 |
 | http-gateway | sync-dm-im | 新增 `/cs/v1/summary`、`/cs/v1/msg/by_seq`、`/cs/v1/key`、`/cs/v1/mute` |
-| im-gateway | sync-dm-im | 新增 `0x7000`～`0x70ff` 命令路由；订阅 `TopicGatewayAssistant`；gate 门槛表更新 |
+| im-gateway（**TCP 和 WS 两个**） | sync-dm-im | 新增 `0x7000`～`0x70ff` 命令路由；订阅 `TopicGatewayAssistant`；gate 门槛表更新。`tcp_main`、`websocket_main` 都要发，见 4.7 |
 | apush、ipush | sync-dm-im | 识别 `CS_ASSISTANT_MSG`（会员不在会话页的推送，本次自测不覆盖，可后发） |
-| bi-web | sync-bi-web | 客服工作台前端（API 自测不需要，手工验收需要） |
+| bi-web | sync-bi-web | 客服工作台前端（API 自测不需要，手工验收需要）。测试环境用 `build:test` 构建，`.env.development` 里要有 `VITE_CS_MOCK = 'false'`，否则工作台显示假数据，见 4.8 |
 
-http-gateway、im-gateway、apush、ipush 在代码里没有发现新增配置项，只依赖 etcd 服务发现和 Kafka topic，更新版本即可。
+http-gateway、im-gateway、apush、ipush 没有私人助理要加的配置项，只依赖 etcd 服务发现和 Kafka topic，更新版本即可。
 
 ## 2. 必须保持一致的配置（最容易出错）
 
@@ -43,7 +48,7 @@ http-gateway、im-gateway、apush、ipush 在代码里没有发现新增配置�
 | Mongo 库 | assistant-srv `mongo.database`、assistant-job `mongo.database` | `assistantSrv`，两个服务连同一个库 |
 | Redis | assistant-srv `redis`、assistant-job `redis` | 同一实例，键前缀 `cs:`，任务锁键 `cs:lock:*` |
 | etcd | 所有服务 | 同一个 etcd 集群，否则服务发现不到 |
-| Kafka | assistant-srv、assistant-gateway、assistant-job、im-gateway | 同一个 Kafka 集群 |
+| Kafka | assistant-srv、assistant-gateway、im-gateway | 同一个 Kafka 集群（assistant-job 的配置里有 `kafka` 段，但代码没用到，不用为它开权限） |
 | 互相指向的地址 | assistant-gateway `admin.biApiAddr` → bi-admin；bi-api `AssistantGatewayCfg.Addr` → assistant-gateway | 两个方向都要配通 |
 
 ## 3. 基础设施准备（先于所有服务发布）
@@ -57,7 +62,7 @@ http-gateway、im-gateway、apush、ipush 在代码里没有发现新增配置�
 - 必须是**副本集**，且事务可用（取号、写消息、建接待在同一个事务里）。
 - 新库 `assistantSrv`，新账号需要读写权限，并能建集合和索引（assistant-srv 启动时 `EnsureSchema` 自动建集合和索引）。
 - 连接串形如 `mongodb://<账号>:<密码>@<host1>:27017,<host2>:27017/?replicaSet=<副本集名>`。
-- **【待确认】** develop 的 Mongo 版本。assistant-srv 用的驱动是 v1.17.4，本地用 MongoDB 8.2.1 验证过；其他版本请运维确认兼容。
+- 版本至少 4.0（副本集事务从 4.0 开始）。assistant-srv 用的驱动是 v1.17.4，本地单元测试用 MongoDB 9.0.8 副本集跑通。**【待确认】** develop 实际的 Mongo 版本。
 
 ### 3.3 Redis
 
@@ -267,7 +272,9 @@ assistant:
 
 - 配置后 user-srv 启动时会**幂等**地为这个虚拟账号创建 RSA 密钥和统一 TEA 密钥（多实例并发启动只有一个写成功，其余以库里的为准）。
 - 10000 不是真实账号，`users` 表里没有这一行，这是正常的。
+- **发布前先确认** develop 的 `users` 表里没有 `id = 10000`。如果有，初始化报 `assistant key uid is occupied by a real user`，不会重试，需要人工处理。
 - 依赖：先执行 `assistant_tea_keys.sql`，并先发布含新接口的 encrypt-srv，再发布 user-srv。
+- 初始化在后台跑，最多试 6 次（间隔 10、20、30、40、50 秒，约 2.5 分钟），之后打 `assistant keys init gave up` 放弃。表没建或 encrypt-srv 没就绪导致放弃时，补好后**重启 user-srv** 即可。
 
 ### 4.6 bi-api（admin，已有服务，新增配置段）
 
@@ -281,26 +288,42 @@ AssistantGatewayCfg:
 ```
 
 - 必须用 sync-bi-api 的 **develop** 构建（含 `admin/handler/cs_proxy`），否则 `/admin/cs/*` 返回 404。
-- 路由：`/admin/cs/admin/v1/*`（反代），`/admin/cs/internal/v1/me`（供 assistant-gateway 核对 BI 登录态）。
-- 需要在 BI 后台开通客服角色和菜单。**【待确认】** 角色名称和菜单配置的具体操作，由负责人给出。
+- 路由（三条）：
+  - `/admin/cs/admin/v1/*`：HTTP 反代到 assistant-gateway 的 `/cs/admin/v1/*`，先校验 BI 登录。
+  - `/admin/cs/ws`：客服工作台的 **WebSocket**，转到 assistant-gateway 的 `/cs/admin/v1/ws`。浏览器连的是 `wss://<bi-admin 域名>/admin/cs/ws`。
+  - `/admin/cs/internal/v1/me`：供 assistant-gateway 核对 BI 登录态（带内部密钥）。
+- **bi-admin 前面的 nginx、Cloudflare 要支持 WebSocket**：`/admin/cs/ws` 要转发 `Upgrade`、`Connection` 头；前端每 25 秒 ping 一次，assistant-gateway 75 秒收不到帧才断开，所以代理的读超时不要低于 60 秒（nginx 默认 60 秒正好够）。
+- 谁是客服：由超级管理员（BI 账号 `IsSupperAdmin = 1`）在「客服配置」里绑定，存在 assistant-srv；`/cs/admin/v1/config/*` 只认超级管理员。服务端不看 BI 角色。
+- BI 角色只影响前端入口：正式环境顶栏的客服图标只对有客服角色或权限的账号显示（`sync-bi-web/src/utils/csRole.js`，候选标识 `customer_service`、`cs_agent`、`客服`，或权限 `cs:console:enter`）；**测试和 stg 不看角色**，只要绑定了客服就显示。所以 develop 自测不用建角色，正式环境的角色标识见第 7 节。
+- 菜单：正式入口是一级菜单「客服中心」，按现有菜单流程（dev 后台加菜单，上线导出 SQL 到 stg 执行）。菜单没加之前，非生产环境可直接访问 `#/csCenter/records`、`#/csCenter/config`，develop 自测不用等菜单。顶栏的客服工作台不在菜单里。
 
 ### 4.7 im-gateway、http-gateway、apush、ipush
 
-没有新增配置键。更新到对应版本即可：
+没有新增必填配置键。更新到对应版本即可：
 - im-gateway：`0x7000`～`0x70ff` 路由到 assistant-srv，订阅 `go.micro.topic.imgateway.assistant`。需要确认它所用的 Kafka 账号对这个 topic 有读权限。
-- 版本门槛：私人助理下行命令（`0x7002`、`0x7004`、`0x7006`、`0x7008`）有 App 版本门槛（超签和通配渠道 2.31.0，上架渠道 1.5.6，以 `im-common/gate` 的门槛表为准）。门槛写在代码里，随 im-gateway 版本发布，不用另配。
+- **im-gateway 有两个进程，都要发**：`im-gateway/tcp_main`（App 走 TCP）和 `im-gateway/websocket_main`（H5 和走 WS 的 App）。`Jenkinsfile_dev` 里的 im-gateway 任务固定只构建 `websocket_main`（镜像 `websocket`），TCP 网关要另外发；只发 WS 的话，走 TCP 的 App 收不到私人助理消息。
+- 版本门槛：私人助理下行命令（`0x7002`、`0x7004`、`0x7006`、`0x7008`）有 App 版本门槛（超签和通配渠道 2.31.0，上架渠道 1.5.6，以 `im-common/gate` 的门槛表为准）。门槛写在代码里，随 im-gateway 版本发布。
+- **不要在 BI 的版本门槛配置（`app.im_feature_gate`）里配这 4 个命令**：某个命令只要配了任意一行，代码里该命令按渠道分的门槛就整体不用了（`im-common/gate/gate.go`）。
 - http-gateway：`/cs/v1/*` 用 Protobuf，登录态沿用现有 `Authorization: <token>:<userId>`。
+
+### 4.8 bi-web（客服工作台）
+
+- 测试环境用 `npm run build:test`（`--mode development`，读 `.env.development`），stg 用 `build:stage`（读 `.env.staging`）。
+- 非生产环境只有 `VITE_CS_MOCK = 'false'` 时工作台、会话记录、客服配置才走真实接口，没设就是假数据。两个文件里已经加上（sync-bi-web `feature/personal_assistant`，合入 develop 后生效），运维不用另配；构建时如果用自己的 env 文件覆盖，要保留这一项。
+- 接口和 WS 地址都取 `VITE_APP_BASE_API`（测试环境 `https://api-http.baxir4.com/admin`），WS 是把它换成 `wss://` 再加 `/cs/ws`。
 
 ## 5. 发布顺序
 
-1. 准备基础设施：MySQL 建表、Mongo 库和账号、三个 Kafka topic（3.1～3.4）。
-2. sync-dm-api：encrypt-srv → user-srv（先建表；配置 `assistant.key_uid: 10000`）。
+0. 流水线：三个新服务加进 Jenkins、建 ECR 仓库和 EKS 部署；确认 im-gateway 的 TCP 网关怎么发（第 1 节、4.7）。
+1. 准备基础设施：MySQL 建表、Mongo 库和账号、三个 Kafka topic（3.1～3.4）；确认 `users` 表没有 `id = 10000`。
+2. sync-dm-api：encrypt-srv → user-srv（先建表；配置 `assistant.key_uid: 10000`）。看到 `assistant keys init finished, uid=10000` 再往下。
 3. crypto-srv（新接口，配置 `assistant.key_uid: 10000`）。
 4. assistant-srv、assistant-job。
 5. apush、ipush（可选，推送）。
-6. assistant-gateway；bi-api（develop 构建 + `AssistantGatewayCfg`）；BI 客服角色和菜单。
-7. http-gateway（`/cs/v1`）。
-8. im-gateway（最后发，放开会员入口）。
+6. assistant-gateway；bi-api（develop 构建 + `AssistantGatewayCfg`）；bi-admin 域名的 nginx、Cloudflare 放通 `/admin/cs/ws` 的 WebSocket。
+7. bi-web（develop 构建，`build:test`）。
+8. http-gateway（`/cs/v1`）。
+9. im-gateway 的 TCP 和 WS 两个进程（最后发，放开会员入口）。
 
 ## 6. 部署后检查
 
@@ -309,18 +332,22 @@ AssistantGatewayCfg:
 | 1 | etcd 中有 `go.micro.srv.im.assistantsrv`、`go.micro.srv.im.assistantjob`、`go.micro.srv.im.assistantgateway` | 都有节点，地址是实例可达的地址（容器或多网卡时注意注册的是哪个 IP） |
 | 2 | assistant-srv 启动日志 | 无订阅 dispatch topic 失败、无 Mongo 连接失败；`cs.key_uid` 不为 0 |
 | 3 | crypto-srv 启动日志 | 没有 `assistant.key_uid not configured` 的 warn |
-| 4 | user-srv 启动日志 | 没有 `assistant keys init skipped`；`assistant_tea_keys` 表里 `key_uid=10000` 有且只有 1 行 `is_current=1` |
+| 4 | user-srv 启动日志 | 有 `assistant keys init finished, uid=10000`；没有 `gave up`、`occupied by a real user`；`assistant_tea_keys` 表里 `key_uid=10000` 有且只有 1 行 `is_current=1` |
 | 5 | Mongo `assistantSrv` 库 | 自动建出集合和索引（`assistantSession`、`assistantAgent`、`assistantMsg_0`～`assistantMsg_19` 等） |
-| 6 | `GET http://<assistant-gateway>:3810/cs/admin/v1/me`，不带头 | 返回业务错误码（不是 404），说明服务在跑且鉴权生效 |
+| 6 | `GET http://<assistant-gateway>:3810/cs/admin/v1/ping`，不带头 | 返回成功，说明服务在跑（不带内部密钥访问其他接口会被拒，并打一条 warn） |
 | 7 | `GET https://<bi-admin>/admin/cs/admin/v1/me`，不带登录态 | 返回鉴权失败（不是 404），说明 `cs_proxy` 路由已挂上 |
-| 8 | `POST https://<http-gateway>/cs/v1/key`，不带 Authorization | 返回 401，说明路由已挂上 |
-| 9 | 绑定一个客服账号（超级管理员调用 `/cs/admin/v1/config/agents`）并上线 | `me` 返回 `status=1`、`capacity` 大于 0 |
-| 10 | 自测 | 本仓库 `cs_test/` 的 test_01～07，说明见 `README.md` |
+| 8 | `GET https://<bi-admin>/admin/cs/ws`，普通请求不带 `Upgrade` 头 | 返回 400 一类的握手错误（不是 404），说明 WS 路由已挂上并能转到 assistant-gateway |
+| 9 | `POST https://<http-gateway>/cs/v1/key`，不带 Authorization | 返回 401，说明路由已挂上 |
+| 10 | 用超级管理员登录 BI，在 `#/csCenter/config` 绑定一个客服（或调 `POST /admin/cs/admin/v1/config/agents`），该客服在工作台上线 | `GET /admin/cs/admin/v1/me` 返回 `status=1`、`capacity` 大于 0 |
+| 11 | 客服打开 BI 工作台 | 浏览器开发者工具里 `/admin/cs/ws` 状态 101，停留 2 分钟不断开；工作台顶部没有「模拟来消息」「模拟新会话」，会话记录、客服配置页没有「当前是假数据」提示（有就是 bi-web 还在用假数据） |
+| 12 | App 分别走 TCP 和 WS 登录 | 两种连接都能收到客服回复（0x7004），说明两个 im-gateway 进程都已更新 |
+| 13 | 自测 | 本仓库 `cs_test/` 的 test_01～07，说明见 `README.md` |
 
 ## 7. 待运维或负责人确认
 
 1. develop 的 MongoDB 版本，是否副本集、事务是否可用，以及新库账号（文档里的 O1）。
 2. 三个 topic 的规格，以及 Kafka 账号对这些 topic 的权限（文档里的 O3）。
-3. BI 客服角色和菜单的开通方式。
-4. 部署所在网络：自测所在机器的出口 IP 目前被 Cloudflare 拦截测试环境域名，需要加白名单或走 VPN，否则 test_03、05、07 跑不了。
-5. 生产环境的开关和告警（`dispatch.mode` 灰度、`/metrics` 抓取、待接入堆积、drain 失败、下行投递失败告警）不在这次 develop 自测范围内，上线前另行配置。
+3. 三个新服务的 Jenkins 任务、ECR 仓库、EKS 部署由谁建；im-gateway TCP 网关（`tcp_main`）现在怎么发。
+4. 「客服中心」菜单由谁加；正式环境的 BI 客服角色标识（任务 B-1，见 4.6）。develop 自测不受影响。
+5. 自测网络：会员侧用例（test_03、05、07）要连测试环境的 http-gateway 和 im-gateway。如果跑用例的机器访问这些域名被 Cloudflare 拦截，需要加白名单或走 VPN（2026-12-04 从开发 Mac 访问 bi-admin 域名是通的）。
+6. 生产环境的开关和告警（`dispatch.mode` 灰度、`/metrics` 抓取、待接入堆积、drain 失败、下行投递失败告警）不在这次 develop 自测范围内，上线前另行配置。
