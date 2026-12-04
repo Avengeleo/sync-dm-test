@@ -32,7 +32,7 @@
 | crypto-srv | sync-dm-im | 新增 CsStoredToPlain、CsPlainToStored 等接口；加配置 `assistant.key_uid` |
 | bi-api（admin） | sync-bi-api | 必须用 develop 构建（含 `cs_proxy`）；加配置 `AssistantGatewayCfg`；客服 WS `/admin/cs/ws` 要能过代理，见 4.6 |
 | http-gateway | sync-dm-im | 新增 `/cs/v1/summary`、`/cs/v1/msg/by_seq`、`/cs/v1/key`、`/cs/v1/mute` |
-| im-gateway（**TCP 和 WS 两个**） | sync-dm-im | 新增 `0x7000`～`0x70ff` 命令路由；订阅 `TopicGatewayAssistant`；gate 门槛表更新。`tcp_main`、`websocket_main` 都要发，见 4.7 |
+| im-gateway（**develop 只发 WS**） | sync-dm-im | 新增 `0x7000`～`0x70ff` 命令路由；订阅 `TopicGatewayAssistant`；gate 门槛表更新。develop 只有 WS 网关（`websocket_main`）；上 stg 时 `tcp_main` 也要发，见 4.7 |
 | apush、ipush | sync-dm-im | 识别 `CS_ASSISTANT_MSG`（会员不在会话页的推送，本次自测不覆盖，可后发） |
 | bi-web | sync-bi-web | 客服工作台前端（API 自测不需要，手工验收需要）。测试环境用 `build:test` 构建，`.env.development` 里要有 `VITE_CS_MOCK = 'false'`，否则工作台显示假数据，见 4.8 |
 
@@ -301,7 +301,8 @@ AssistantGatewayCfg:
 
 没有新增必填配置键。更新到对应版本即可：
 - im-gateway：`0x7000`～`0x70ff` 路由到 assistant-srv，订阅 `go.micro.topic.imgateway.assistant`。需要确认它所用的 Kafka 账号对这个 topic 有读权限。
-- **im-gateway 有两个进程，都要发**：`im-gateway/tcp_main`（App 走 TCP）和 `im-gateway/websocket_main`（H5 和走 WS 的 App）。`Jenkinsfile_dev` 里的 im-gateway 任务固定只构建 `websocket_main`（镜像 `websocket`），TCP 网关要另外发；只发 WS 的话，走 TCP 的 App 收不到私人助理消息。
+- **develop 只发 WS 网关**（2026-12-04 定）：develop 环境只有 `im-gateway/websocket_main`（Jenkins 的 im-gateway 任务，镜像 `websocket`），没有 TCP 网关，这次只更新它。App、H5 测试包都走 WS（客户端已确认私人助理走 WS 长连接，TCP 已取消）。
+- **stg 两个进程都要发**：stg 有 TCP 网关，上 stg 时 `im-gateway/tcp_main` 和 `websocket_main` 一起更新，TCP 路径在 stg 验证（代码侧已有 im-gateway 单元测试覆盖）。
 - 版本门槛：私人助理下行命令（`0x7002`、`0x7004`、`0x7006`、`0x7008`）有 App 版本门槛（超签和通配渠道 2.31.0，上架渠道 1.5.6，以 `im-common/gate` 的门槛表为准）。门槛写在代码里，随 im-gateway 版本发布。
 - **不要在 BI 的版本门槛配置（`app.im_feature_gate`）里配这 4 个命令**：某个命令只要配了任意一行，代码里该命令按渠道分的门槛就整体不用了（`im-common/gate/gate.go`）。
 - http-gateway：`/cs/v1/*` 用 Protobuf，登录态沿用现有 `Authorization: <token>:<userId>`。
@@ -314,7 +315,7 @@ AssistantGatewayCfg:
 
 ## 5. 发布顺序
 
-0. 流水线：三个新服务加进 Jenkins、建 ECR 仓库和 EKS 部署；确认 im-gateway 的 TCP 网关怎么发（第 1 节、4.7）。
+0. 流水线：三个新服务加进 Jenkins、建 ECR 仓库和 EKS 部署（第 1 节）。
 1. 准备基础设施：MySQL 建表、Mongo 库和账号、三个 Kafka topic（3.1～3.4）；确认 `users` 表没有 `id = 10000`。
 2. sync-dm-api：encrypt-srv → user-srv（先建表；配置 `assistant.key_uid: 10000`）。看到 `assistant keys init finished, uid=10000` 再往下。
 3. crypto-srv（新接口，配置 `assistant.key_uid: 10000`）。
@@ -323,7 +324,7 @@ AssistantGatewayCfg:
 6. assistant-gateway；bi-api（develop 构建 + `AssistantGatewayCfg`）；bi-admin 域名的 nginx、Cloudflare 放通 `/admin/cs/ws` 的 WebSocket。
 7. bi-web（develop 构建，`build:test`）。
 8. http-gateway（`/cs/v1`）。
-9. im-gateway 的 TCP 和 WS 两个进程（最后发，放开会员入口）。
+9. im-gateway 的 WS 网关 `websocket_main`（最后发，放开会员入口）。develop 没有 TCP 网关；上 stg 时 TCP、WS 两个一起发。
 
 ## 6. 部署后检查
 
@@ -340,14 +341,14 @@ AssistantGatewayCfg:
 | 9 | `POST https://<http-gateway>/cs/v1/key`，不带 Authorization | 返回 401，说明路由已挂上 |
 | 10 | 用超级管理员登录 BI，在 `#/csCenter/config` 绑定一个客服（或调 `POST /admin/cs/admin/v1/config/agents`），该客服在工作台上线 | `GET /admin/cs/admin/v1/me` 返回 `status=1`、`capacity` 大于 0 |
 | 11 | 客服打开 BI 工作台 | 浏览器开发者工具里 `/admin/cs/ws` 状态 101，停留 2 分钟不断开；工作台顶部没有「模拟来消息」「模拟新会话」，会话记录、客服配置页没有「当前是假数据」提示（有就是 bi-web 还在用假数据） |
-| 12 | App 分别走 TCP 和 WS 登录 | 两种连接都能收到客服回复（0x7004），说明两个 im-gateway 进程都已更新 |
+| 12 | App 或 H5 走 WS 登录 | 能收到客服回复（0x7004），说明 WS 网关已更新。develop 没有 TCP 网关，TCP 在 stg 验证 |
 | 13 | 自测 | 本仓库 `cs_test/` 的 test_01～07，说明见 `README.md` |
 
 ## 7. 待运维或负责人确认
 
 1. develop 的 MongoDB 版本，是否副本集、事务是否可用，以及新库账号（文档里的 O1）。
 2. 三个 topic 的规格，以及 Kafka 账号对这些 topic 的权限（文档里的 O3）。
-3. 三个新服务的 Jenkins 任务、ECR 仓库、EKS 部署由谁建；im-gateway TCP 网关（`tcp_main`）现在怎么发。
+3. 三个新服务的 Jenkins 任务、ECR 仓库、EKS 部署由谁建。
 4. 「客服中心」菜单由谁加；正式环境的 BI 客服角色标识（任务 B-1，见 4.6）。develop 自测不受影响。
 5. 自测网络：会员侧用例（test_03、05、07）要连测试环境的 http-gateway 和 im-gateway。如果跑用例的机器访问这些域名被 Cloudflare 拦截，需要加白名单或走 VPN（2026-12-04 从开发 Mac 访问 bi-admin 域名是通的）。
 6. 生产环境的开关和告警（`dispatch.mode` 灰度、`/metrics` 抓取、待接入堆积、drain 失败、下行投递失败告警）不在这次 develop 自测范围内，上线前另行配置。
