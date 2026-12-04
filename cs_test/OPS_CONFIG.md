@@ -1,0 +1,326 @@
+# 私人助理（专属客服）一期 · develop 环境部署配置清单（给运维）
+
+范围：develop 环境首次部署私人助理需要的新增服务、已有服务的配置改动、基础设施准备和部署后检查。
+依据：`sync-dm-im/docs/06-整体架构与接入方案.md` 第 9 节、各服务 `config.example.yaml`、代码里的配置结构。
+
+> 文中 `<...>` 是需要运维按环境填写的值，没有写真实密钥。样例里的 `127.0.0.1` 都要改成 develop 环境地址。
+> 标 **【待确认】** 的是代码或文档里还没有定论、需要运维或负责人给结论的项。
+
+## 1. 部署内容一览
+
+**新增 3 个进程**（都是 Go 服务，Dockerfile 在各自目录，镜像里读 `/data/config*.yaml`，入口 `/data/app`）
+
+| 服务 | etcd 注册名 | 端口 | 配置文件 |
+|---|---|---|---|
+| assistant-srv | `go.micro.srv.im.assistantsrv` | 无对外端口（go-micro RPC） | `config.yaml` 或 `config-{DM_MODE}.yaml` |
+| assistant-job | `go.micro.srv.im.assistantjob` | 无对外端口 | 同上 |
+| assistant-gateway | `go.micro.srv.im.assistantgateway` | HTTP/WS `:3810`（`assistantGatewayHttp.addr`） | 同上 |
+
+三个服务都用环境变量 `DM_MODE` 选择 `config-{DM_MODE}.yaml`，没设则读 `config.yaml`。
+assistant-srv 可用环境变量 `PROMETHEUS_PORT` 暴露 `/metrics`，`HEALTH_PORT` 指定健康检查端口。
+
+**已有服务要更新版本或加配置**
+
+| 服务 | 所在仓库 | 要做什么 |
+|---|---|---|
+| encrypt-srv、user-srv | sync-dm-api | 新增私人助理统一 TEA 密钥；user-srv 加配置 `assistant.key_uid`，并先建表 |
+| crypto-srv | sync-dm-im | 新增 CsStoredToPlain、CsPlainToStored 等接口；加配置 `assistant.key_uid` |
+| bi-api（admin） | sync-bi-api | 必须用 develop 构建（含 `cs_proxy`）；加配置 `AssistantGatewayCfg`；开通客服角色和菜单 |
+| http-gateway | sync-dm-im | 新增 `/cs/v1/summary`、`/cs/v1/msg/by_seq`、`/cs/v1/key`、`/cs/v1/mute` |
+| im-gateway | sync-dm-im | 新增 `0x7000`～`0x70ff` 命令路由；订阅 `TopicGatewayAssistant`；gate 门槛表更新 |
+| apush、ipush | sync-dm-im | 识别 `CS_ASSISTANT_MSG`（会员不在会话页的推送，本次自测不覆盖，可后发） |
+| bi-web | sync-bi-web | 客服工作台前端（API 自测不需要，手工验收需要） |
+
+http-gateway、im-gateway、apush、ipush 在代码里没有发现新增配置项，只依赖 etcd 服务发现和 Kafka topic，更新版本即可。
+
+## 2. 必须保持一致的配置（最容易出错）
+
+| 项 | 要一致的地方 | 值 |
+|---|---|---|
+| 私人助理业务 uid | user-srv `assistant.key_uid`、crypto-srv `assistant.key_uid`、assistant-srv `cs.key_uid` | **10000**。上线后不得修改。不能用 10001（登录流程对 10001 有特殊处理）。assistant-srv 的样例注释写「待 dm-api 确认」，user-srv 的代码注释已写明固定 10000 |
+| 内部密钥 | assistant-gateway `admin.internalToken`、bi-api `AssistantGatewayCfg.InternalToken` | 运维生成随机串，两边相同；不要写进日志 |
+| 接待超时 | assistant-srv `cs.session.timeout`、assistant-job `job.session_timeout` | 都是 `10m` |
+| Mongo 库 | assistant-srv `mongo.database`、assistant-job `mongo.database` | `assistantSrv`，两个服务连同一个库 |
+| Redis | assistant-srv `redis`、assistant-job `redis` | 同一实例，键前缀 `cs:`，任务锁键 `cs:lock:*` |
+| etcd | 所有服务 | 同一个 etcd 集群，否则服务发现不到 |
+| Kafka | assistant-srv、assistant-gateway、assistant-job、im-gateway | 同一个 Kafka 集群 |
+| 互相指向的地址 | assistant-gateway `admin.biApiAddr` → bi-admin；bi-api `AssistantGatewayCfg.Addr` → assistant-gateway | 两个方向都要配通 |
+
+## 3. 基础设施准备（先于所有服务发布）
+
+### 3.1 MySQL（sync-dm-api 的库）
+
+在发布 user-srv 之前执行 `sync-dm-api/user-srv/sql/assistant_tea_keys.sql`。只新建表 `assistant_tea_keys`，不影响现有表，可重复执行（`CREATE TABLE IF NOT EXISTS`）。
+
+### 3.2 MongoDB（assistant-srv、assistant-job 用）
+
+- 必须是**副本集**，且事务可用（取号、写消息、建接待在同一个事务里）。
+- 新库 `assistantSrv`，新账号需要读写权限，并能建集合和索引（assistant-srv 启动时 `EnsureSchema` 自动建集合和索引）。
+- 连接串形如 `mongodb://<账号>:<密码>@<host1>:27017,<host2>:27017/?replicaSet=<副本集名>`。
+- **【待确认】** develop 的 Mongo 版本。assistant-srv 用的驱动是 v1.17.4，本地用 MongoDB 8.2.1 验证过；其他版本请运维确认兼容。
+
+### 3.3 Redis
+
+复用现有实例，不需要新建实例。键前缀 `cs:`，包括分布式锁和限流。
+
+### 3.4 Kafka topic
+
+| topic | 生产者 | 消费者 | 消费组 | 必须提前建 |
+|---|---|---|---|---|
+| `go.micro.topic.assistant.dispatch` | assistant-srv | assistant-srv | `im.assistant.srv.dispatch`（共享，同一事件只一个实例处理） | **是**：assistant-srv 启动就订阅，无论 `dispatch.mode` 是什么，订阅失败会导致启动失败 |
+| `go.micro.topic.imgateway.assistant` | assistant-srv | im-gateway | 按 im-gateway 现有订阅方式 | 是 |
+| `go.micro.topic.assistant.agent` | assistant-srv | assistant-gateway | `im.assistant.gateway.<instanceId>`（每实例独立，等价广播） | 是 |
+
+- dispatch topic 建议：分区数与 assistant-srv 实例数同量级或更多（默认 6），保留 1 天以上即可。同一用户的事件按 `userId` 落同一分区。
+- 另外两个 topic 的规格**【待确认】**，建议参照现有 `TopicGatewayMsg` 的规格。
+- 消费组不需要预先创建，第一次订阅时由 broker 自动建。
+- 如果环境不想手工建 dispatch topic，可以把 assistant-srv 的 `cs.dispatch.ensure_topic` 设为 `true`，让服务启动时自己建（需要 Kafka 账号有 Describe 权限，不存在时还要有 Create 权限）。
+- 以上 topic 名称在代码里是固定常量（`im-common/name/topic.go`），文档里写的「待 O3 确认」指的是运维登记，不是可以在配置里改名。
+
+## 4. 各服务配置
+
+### 4.1 assistant-srv（新增，`config.yaml`）
+
+```yaml
+release: false                 # develop 可保持 false；生产改 true
+
+log:
+  level: info                  # develop 可用 debug
+  file: ./app.log
+  rotationTime: 24
+  maxAge: 1
+
+etcd:
+  addrs:
+    - "<etcd-host>:2379"
+
+kafka:
+  addrs:
+    - "<kafka-host>:9092"
+
+trace:
+  addr: ""
+
+mongo:
+  uri: "mongodb://<账号>:<密码>@<mongo-host>:27017/?replicaSet=<副本集名>"
+  database: assistantSrv
+  maxPoolSize: 50
+
+redis:
+  hostname: "<redis-host>"
+  hostport: "6379"
+  password: "<密码，没有则留空>"
+  maxIdleConns: 1024
+  maxOpenConns: 0
+  maxLifeTime: 100
+
+micro:
+  registerTTL: 3
+  registerInterval: 1
+  version: "latest"
+
+cs:
+  key_uid: 10000               # 必改：样例是 0，为 0 时拒绝发送消息
+  session:
+    timeout: 10m
+  drain:
+    batch: 50
+  dispatch:
+    mode: inline               # develop 先用 inline；确认 topic 和消费组正常后再切 kafka
+    max_attempts: 3
+    retry_interval: 200ms
+    tip_repair_after: 30s
+    ensure_topic: false        # topic 由运维创建时保持 false
+    partitions: 6              # 以下三项只在 ensure_topic: true 创建时生效
+    replication_factor: 1
+    retention: 24h
+  history:
+    page_size: 30
+  limit:
+    text_cipher_bytes: 16384
+    thumb_bytes: 65536
+    voice_seconds_max: 60
+    send_per_window: 20
+    send_window: 10s
+  focus:
+    ttl: 90s
+  push:
+    text: "你收到一条客服消息"
+    image: "[图片]"
+    file: "[文件]"
+    voice: "[语音]"
+    video: "[视频]"
+```
+
+必改项：`etcd.addrs`、`kafka.addrs`、`mongo.uri`、`redis.*`、`cs.key_uid`。其余用默认值。
+环境变量（可选）：`PROMETHEUS_PORT`（`/metrics` 端口）、`HEALTH_PORT`（健康检查端口）、`DM_MODE`。
+
+### 4.2 assistant-job（新增，`config.yaml`）
+
+```yaml
+release: false
+
+log:
+  level: info
+  file: ./app.log
+  rotationTime: 24
+  maxAge: 1
+
+etcd:
+  addrs:
+    - "<etcd-host>:2379"
+
+kafka:
+  addrs:
+    - "<kafka-host>:9092"
+
+trace:
+  addr: ""
+
+mongo:
+  uri: "mongodb://<账号>:<密码>@<mongo-host>:27017/?replicaSet=<副本集名>"   # 与 assistant-srv 同一个库
+  database: assistantSrv
+  maxPoolSize: 20
+
+redis:
+  hostname: "<redis-host>"
+  hostport: "6379"
+  password: "<密码，没有则留空>"
+  maxIdleConns: 10
+  maxOpenConns: 0
+  maxLifeTime: 100
+
+micro:
+  registerTTL: 3
+  registerInterval: 1
+  version: "latest"
+
+job:
+  timeout_scan_interval: 30s
+  drain_interval: 30s
+  reconcile_interval: 5m
+  session_timeout: 10m         # 与 assistant-srv 的 cs.session.timeout 保持一致
+  lock_lease: 2m
+```
+
+必改项：`etcd.addrs`、`kafka.addrs`、`mongo.uri`、`redis.*`。
+
+### 4.3 assistant-gateway（新增，`config.yaml`）
+
+```yaml
+release: false
+
+log:
+  level: info
+  file: ./app.log
+  rotationTime: 24
+  maxAge: 1
+
+assistantGatewayHttp:
+  addr: ":3810"
+
+etcd:
+  addrs:
+    - "<etcd-host>:2379"
+
+kafka:
+  addrs:
+    - "<kafka-host>:9092"
+
+trace:
+  addr: ""
+
+micro:
+  registerTTL: 3
+  registerInterval: 1
+  version: "latest"
+
+admin:
+  instanceId: ""               # 留空则启动时随机生成，用于独立消费组 im.assistant.gateway.<instanceId>
+  internalToken: "<运维生成的随机串>"   # 必填：为空时除 ping 外全部拒绝；与 bi-api 的 AssistantGatewayCfg.InternalToken 相同
+  biApiAddr: "http://<bi-admin 地址>:<端口>"   # 必填：为空时客服 WS 登录一律失败；形如 http://bi-admin:8094
+```
+
+必改项：`etcd.addrs`、`kafka.addrs`、`admin.internalToken`、`admin.biApiAddr`。
+多实例部署时每个实例的消费组独立，`instanceId` 留空即可，不要给多个实例配成同一个值。
+路由前缀：HTTP `/cs/admin/v1/*`，WS 同进程；对外只让 bi-api 访问它，不要直接暴露到公网。
+
+### 4.4 crypto-srv（已有服务，新增配置段）
+
+在现有 `config.yaml` 增加：
+
+```yaml
+assistant:
+  key_uid: 10000               # 与 user-srv、assistant-srv 一致；不配（0）时 CsStoredToPlain、CsPlainToStored 返回失败，启动日志有 warn
+```
+
+crypto-srv 取统一 TEA 密钥的来源是 user-srv 的 `assistant_tea_keys` 表（经 encrypt-srv 解密），所以 4.5 必须先完成。
+
+### 4.5 user-srv（sync-dm-api，已有服务，新增配置段）
+
+在 user-srv 配置里增加：
+
+```yaml
+assistant:
+  key_uid: 10000               # 固定 10000，上线后不得修改；0 表示未启用
+```
+
+- 配置后 user-srv 启动时会**幂等**地为这个虚拟账号创建 RSA 密钥和统一 TEA 密钥（多实例并发启动只有一个写成功，其余以库里的为准）。
+- 10000 不是真实账号，`users` 表里没有这一行，这是正常的。
+- 依赖：先执行 `assistant_tea_keys.sql`，并先发布含新接口的 encrypt-srv，再发布 user-srv。
+
+### 4.6 bi-api（admin，已有服务，新增配置段）
+
+在 `admin/config-*.yaml` 增加（键名 `AssistantGatewayCfg`）：
+
+```yaml
+AssistantGatewayCfg:
+  Addr: "http://<assistant-gateway 地址>:3810"   # 为空则不转发，/cs/admin/v1 返回「客服服务未配置」
+  InternalToken: "<与 assistant-gateway 的 admin.internalToken 相同>"   # Addr 非空时必填，不要写进日志
+  TimeoutSec: 30                                   # 等待 assistant-gateway 响应头的超时，秒
+```
+
+- 必须用 sync-bi-api 的 **develop** 构建（含 `admin/handler/cs_proxy`），否则 `/admin/cs/*` 返回 404。
+- 路由：`/admin/cs/admin/v1/*`（反代），`/admin/cs/internal/v1/me`（供 assistant-gateway 核对 BI 登录态）。
+- 需要在 BI 后台开通客服角色和菜单。**【待确认】** 角色名称和菜单配置的具体操作，由负责人给出。
+
+### 4.7 im-gateway、http-gateway、apush、ipush
+
+没有新增配置键。更新到对应版本即可：
+- im-gateway：`0x7000`～`0x70ff` 路由到 assistant-srv，订阅 `go.micro.topic.imgateway.assistant`。需要确认它所用的 Kafka 账号对这个 topic 有读权限。
+- 版本门槛：私人助理下行命令（`0x7002`、`0x7004`、`0x7006`、`0x7008`）有 App 版本门槛（超签和通配渠道 2.31.0，上架渠道 1.5.6，以 `im-common/gate` 的门槛表为准）。门槛写在代码里，随 im-gateway 版本发布，不用另配。
+- http-gateway：`/cs/v1/*` 用 Protobuf，登录态沿用现有 `Authorization: <token>:<userId>`。
+
+## 5. 发布顺序
+
+1. 准备基础设施：MySQL 建表、Mongo 库和账号、三个 Kafka topic（3.1～3.4）。
+2. sync-dm-api：encrypt-srv → user-srv（先建表；配置 `assistant.key_uid: 10000`）。
+3. crypto-srv（新接口，配置 `assistant.key_uid: 10000`）。
+4. assistant-srv、assistant-job。
+5. apush、ipush（可选，推送）。
+6. assistant-gateway；bi-api（develop 构建 + `AssistantGatewayCfg`）；BI 客服角色和菜单。
+7. http-gateway（`/cs/v1`）。
+8. im-gateway（最后发，放开会员入口）。
+
+## 6. 部署后检查
+
+| # | 检查 | 期望 |
+|---|---|---|
+| 1 | etcd 中有 `go.micro.srv.im.assistantsrv`、`go.micro.srv.im.assistantjob`、`go.micro.srv.im.assistantgateway` | 都有节点，地址是实例可达的地址（容器或多网卡时注意注册的是哪个 IP） |
+| 2 | assistant-srv 启动日志 | 无订阅 dispatch topic 失败、无 Mongo 连接失败；`cs.key_uid` 不为 0 |
+| 3 | crypto-srv 启动日志 | 没有 `assistant.key_uid not configured` 的 warn |
+| 4 | user-srv 启动日志 | 没有 `assistant keys init skipped`；`assistant_tea_keys` 表里 `key_uid=10000` 有且只有 1 行 `is_current=1` |
+| 5 | Mongo `assistantSrv` 库 | 自动建出集合和索引（`assistantSession`、`assistantAgent`、`assistantMsg_0`～`assistantMsg_19` 等） |
+| 6 | `GET http://<assistant-gateway>:3810/cs/admin/v1/me`，不带头 | 返回业务错误码（不是 404），说明服务在跑且鉴权生效 |
+| 7 | `GET https://<bi-admin>/admin/cs/admin/v1/me`，不带登录态 | 返回鉴权失败（不是 404），说明 `cs_proxy` 路由已挂上 |
+| 8 | `POST https://<http-gateway>/cs/v1/key`，不带 Authorization | 返回 401，说明路由已挂上 |
+| 9 | 绑定一个客服账号（超级管理员调用 `/cs/admin/v1/config/agents`）并上线 | `me` 返回 `status=1`、`capacity` 大于 0 |
+| 10 | 自测 | 本仓库 `cs_test/` 的 test_01～07，说明见 `README.md` |
+
+## 7. 待运维或负责人确认
+
+1. develop 的 MongoDB 版本，是否副本集、事务是否可用，以及新库账号（文档里的 O1）。
+2. 三个 topic 的规格，以及 Kafka 账号对这些 topic 的权限（文档里的 O3）。
+3. BI 客服角色和菜单的开通方式。
+4. 部署所在网络：自测所在机器的出口 IP 目前被 Cloudflare 拦截测试环境域名，需要加白名单或走 VPN，否则 test_03、05、07 跑不了。
+5. 生产环境的开关和告警（`dispatch.mode` 灰度、`/metrics` 抓取、待接入堆积、drain 失败、下行投递失败告警）不在这次 develop 自测范围内，上线前另行配置。
