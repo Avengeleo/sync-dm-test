@@ -22,14 +22,14 @@
 | 3 | 只打开不建会话 | S-2 | 单元 + 黑盒 | `acceptance_test.go` 的 `TestAcceptNoSessionWithoutSend`；`test_05`：summary 只读，两次调用 readSeq、unread 不变 | 单元已覆盖 / 自动（需会员 token） |
 | 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；上行帧和密文格式：`test_06`；超限拦截候选 `biz/send_test.go` | 自动（需环境，文字）/ 自动（离线）/ 图片、文件、语音待补 |
 | 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 降序、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；候选 `assistant-srv/store/query_test.go` | 自动（需环境）/ 候选单元 |
-| 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写 | 单元已覆盖 / 自动（本地） |
+| 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写 | 单元已覆盖 / 自动（本地）/ dev 已核对读接口与状态幂等写（第 5 节） |
 | 12 | 没有转接 | F-3 | 前端单元 | 候选 `sync-bi-web/.../CsConsole/__tests__/logic.test.js` | 候选单元 |
 | 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待） | 单元已覆盖 / 自动（需环境，13） |
-| 15、16、22 | 角色判断、绑定、校验 | B-1、B-3 | 黑盒（本地） | `test_01`（未登录、错误密钥拒绝）；`test_02`（配置读取）；绑定写入待补 | 自动（本地，读）/ 待补（写） |
-| 17、18、30 | 会话记录字段、用户详情跳转、无导出 | B-9、B-11、F-6、F-7 | 黑盒 + 手工 | `test_02`：records 的 sessions 与 total；导出与跳转手工 | 自动（本地）/ 手工 |
+| 15、16、22 | 角色判断、绑定、校验 | B-1、B-3 | 黑盒（本地） | `test_01`（未登录、错误密钥拒绝）；`test_02`（配置读取）；绑定写入待补 | 自动（本地，读）/ dev 已核对绑定与昵称校验（第 5 节）；编辑、解绑待补 |
+| 17、18、30 | 会话记录字段、用户详情跳转、无导出 | B-9、B-11、F-6、F-7 | 黑盒 + 手工 | `test_02`：records 的 sessions 与 total；导出与跳转手工 | 自动（本地）/ dev 已核对 records 接口与页面（第 5 节）/ 手工 |
 | 19、20、21 | 解密查看、库内只有密文、附件地址鉴权 | P0-1、S-9、B-12、F-5 | 离线 + 黑盒 + 单元 + 手工 | `test_04`：CsCipher 三字段原样保留；`test_06`：会员密文按 crypto-srv 的步骤解开（已和 Go 实现交叉验证）；`test_07`：客服时间线解出的明文和会员发的一致；候选 `crypto-srv/handler/cs_stored_test.go` | 自动（离线）/ 自动（需环境）/ 手工（库内密文、附件） |
 | 23、35 | 用户端名称、标题、不展示接入记录 | A-2、S-6 | 客户端 | 手工 | 手工 |
-| 24～27 | 工作台布局、版本号、更早接待、只有进行中和待接入 | B-6、S-10、F-3 | 黑盒 + 前端单元 + 手工 | `test_02`：serving、pending、records；候选 `csCenter.test.js`；布局手工 | 自动（本地）/ 候选单元 / 手工 |
+| 24～27 | 工作台布局、版本号、更早接待、只有进行中和待接入 | B-6、S-10、F-3 | 黑盒 + 前端单元 + 手工 | `test_02`：serving、pending、records；候选 `csCenter.test.js`；布局手工 | 自动（本地）/ dev 已核对工作台弹窗与 WS（第 5 节）/ 候选单元 / 手工 |
 | 28、29 | 欢迎语、结束语多语言回退 | B-4、S-2、S-4 | 单元 + 黑盒 | 候选 `assistant-srv/conf` 与 biz；`csCenter/__tests__/mapping.test.js`（需核对回退逻辑）；`test_07` 只断言会员收到结束语（sysCode=2） | 候选单元 / 自动（需环境，收到与否） |
 | 31 | 后台录音 | F-4 | 手工 | 手工 | 手工 |
 | 32 | 顶部图标未读与提示音（弹窗开着这条时不响） | B-8、F-2 | 前端单元 + 手工 | 候选 `CsConsole/__tests__/logic.test.js`；提示音手工 | 候选单元 / 手工 |
@@ -53,7 +53,7 @@
 
 ### F2 客服上下线与补分配（对应 7～11）
 - 步骤：客服 A 上线 → 待接入有人则分配 → 名下有进行中时点离线为「申请离线」，会话不转移、不再接新 → 全部结束后自动离线 → 上限调高时在线客服补分配
-- 状态：单元已覆盖（`acceptance_test.go`，含多实例并发分配）；黑盒只做上下线幂等写（`test_02`，需 `CS_ALLOW_WRITE=1`）
+- 状态：单元已覆盖（`acceptance_test.go`，含多实例并发分配）；黑盒只做上下线幂等写（`test_02`，需 `CS_ALLOW_WRITE=1`）。dev 上已手工核对读接口、状态幂等写和在线/离线切换（第 5 节）
 
 ### F3 超时自动结束（对应 13、14）
 - 步骤：双方连续 10 分钟无新消息 → 进行中和待接入都自动结束 → 写结束语 → 操作日志记「超时」
@@ -69,7 +69,7 @@
 
 ### F6 客服配置（对应 15、16、22、28、29）
 - 步骤：绑定客服（只能选没有客服角色的账号）→ 编辑五语种昵称 → 解绑前校验无进行中接待 → 改欢迎语、结束语 → 查看最近操作
-- 状态：读配置已自动（`test_02`，本地）；绑定、编辑、解绑待补
+- 状态：读配置已自动（`test_02`，本地）。dev 上已手工绑定账号 107，并核对空昵称、超长昵称被拒绝（第 5 节）；编辑、解绑、欢迎语和结束语待补
 
 ## 3. 单元自测清单（由 `test_10_unit_repos.py` 调用）
 
@@ -94,5 +94,59 @@
 - 会员侧黑盒（`test_03`、`test_05`、`test_07`）要连测试环境的 http-gateway 和 im-gateway，本地没有 identify 服务，只能在测试环境跑。会员配置可直接复用 im_test 的 `IM_WS_URL`、`IM_HTTP_BASE_URL`、`IM_TOKEN`、`IM_USER_ID`。
 - `test_07` 只覆盖文字；图片、文件、语音要走 S3 直传，待补。
 - 超时的黑盒需要在测试环境调短 `cs.session.timeout`，没做；逻辑由单元覆盖。
-- bi-api 反代已合入 develop（`bf83eda1`），测试环境部署后 `test_01`/`test_02` 的 bi 模式才能跑；部署前返回 404。
+- bi-api 反代已合入 develop（`bf83eda1`），dev 已部署，`/admin/cs/*` 不再返回 404。`test_02` 的 bi 模式本轮在已登录页面里按同样断言核对通过；pytest 没有重跑 `test_02`，因为 `.env` 里的 `BI_TOKEN` 已过期。
+- 会员 `IM_TOKEN` / `IM_USER_ID` 已过期，`test_05`、`test_07` 在 dev 上还没跑。
 - 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
+
+## 5. dev 环境自测记录（2026-12-05）
+
+环境：
+
+- bi-api：`https://api-http.baxir4.com`，私人助理路由已部署。
+- bi-web：本机 `http://localhost:8080`，`.env.development` 指向上述 dev，`VITE_CS_MOCK=false`。
+- 账号：BI `adminId` 107（bryan）。dev 库 `is_super_admin=1`，本轮按约定保持超管，测完未改回。
+- 客服：已绑定，昵称「自测客服01」，接待上限 5。测完保持在线（`status=1`）。
+- 会员：`.env` 里的 `IM_TOKEN`、`IM_USER_ID` 已过期，会员侧未跑。
+- BI 接口是在已登录页面里发的，token 没有写入文件或命令行。断言与 `test_02` 相同。
+
+### 5.1 接口
+
+| 项 | 结果 |
+|---|---|
+| `GET /me` | code 0。字段含 `agentId`、`status`、`capacity`、`activeCount`、`pendingCount`、`iconUnread`、`isLeader` |
+| `GET /sessions/serving` | code 0。`sessions` 为数组，带 `pendingCount` |
+| `GET /sessions/pending` | code 0。`sessions` 为数组，带 `pendingCount` |
+| `GET /records?page=1&size=10` | code 0。`sessions` 为数组，`total` 为整数。按 `agentId=107` 筛选同样 code 0 |
+| `GET /config/agents` | code 0。`agents` 为数组，含已绑定的 107 |
+| `POST /me/status` 重复写当前在线 | code 0（对应 `test_02` 的幂等写） |
+| `POST /me/status`，`status=9` | code 40001，「状态只能是在线或离线」 |
+| 不带 `X-Chat-Admin` 访问 `/me`、`/sessions/serving` | HTTP 403，「权限不足」。请求在 bi-api 登录校验处被拒，没有进到客服错误码 |
+| 绑定：五种昵称都空 | code 42203，「简体中文昵称必填」。与开发指南 10.1 和错误码表一致 |
+| 绑定：简中昵称 33 字 | code 42203，「昵称不能超过 32 个字」。指南要求不超过 32 字，但错误码表里 42203 只写了「简中为空或上限小于 1」，超长更接近 40001 |
+| `GET /sessions/000000000000000000000000` | code 40001，「会话不存在」 |
+
+### 5.2 工作台 WebSocket（`wss://api-http.baxir4.com/admin/cs/ws`）
+
+| 帧 | 结果 |
+|---|---|
+| 第一帧 `login` | `login.ack` code 0，`data` 字段与 `GET /me` 相同 |
+| `ping` | `pong` code 0 |
+| 未知 `type` | `error` code 40001，「不支持的 type」，`reqId` 原样带回 |
+
+### 5.3 bi-web 页面
+
+| 页面 | 结果 |
+|---|---|
+| `#/csCenter/config` | 列表有 bryan、昵称「自测客服01」、BI 107、在线、进行中/上限 0/5。「最近操作」为空，页面写明操作日志接口还没接入 |
+| `#/csCenter/records` | 筛选项齐全，客服下拉含 bryan，当前无会话，显示「暂无数据」 |
+| 顶部客服工作台 | 弹窗打开。我的状态为在线，进行中 0，待接入 0，有回复区和加密提示。在线 → 离线 → 在线，服务端 `/me` 的 `status` 依次为 1、0、1，最后保持在线 |
+| 入口显隐 | 视口约 696px 宽时入口不渲染（导航栏把窄窗口当移动端）。放到 1440 宽后出现。测完已取消视口覆盖 |
+
+### 5.4 pytest（不依赖有效登录态）
+
+`test_01_bi_auth.py`、`test_03_member_auth.py`、`test_04_member_codec.py`、`test_06_member_ws_codec.py`：59 条里 58 通过，1 跳过。跳过的是 `test_internal_me_with_wrong_secret_rejected`，只在直连 gateway 时执行。
+
+### 5.5 本轮未覆盖
+
+- `test_05`、`test_07`：需要有效的会员 `IM_TOKEN` 和 `IM_USER_ID`。跑 `test_07` 时要设 `CS_ALLOW_WRITE=1`，会员会发带 `[cs-selftest]` 前缀的文字，结束时会结束自己开的接待。
+- 图片、文件、语音、欢迎语和结束语的修改、解绑（40902、40903）、操作日志、提示音。
