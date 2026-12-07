@@ -163,11 +163,36 @@ SCHEMA = {
         "secretKey": (1, "bytes"),   # RSA 加密后的 TEA 密钥
         "cipherData": (2, "bytes"),  # TEA 加密后的 BMessage
     },
-    "BMessage": {  # 只列自测用到的字段
-        "contentType": (1, "uint32"),  # 1 文本 2 图片 4 语音 6 文件
+    # 明文消息体。字段号同 channel-job/proto/im.app.msg.proto 的 BMessage，只列文字和三种附件用到的字段。
+    # 附件地址、文件密钥都在这里（服务端不参与上传，见《私人助理-附件方案调整》）。
+    "BMessage": {
+        "contentType": (1, "uint32"),  # 1 文本 2 图片 4 语音 6 文件（注意：CsMsgType 里文件是 3）
         "content": (2, "string"),
+        "duration": (3, "uint32"),     # 语音时长（秒）
+        "thumbUrl": (4, "string"),     # 图片二档缩略图地址
+        "fileLength": (9, "uint64"),   # 文件大小（KB）
+        "MD5": (10, "string"),
+        "url": (13, "string"),         # 附件地址（密文对象）
+        "logicType": (20, "uint32"),   # 私人助理消息固定为 1
+        "width": (21, "uint32"),
+        "height": (22, "uint32"),
+        "teaKey": (23, "bytes"),       # 附件的文件密钥
+        "fileEncryptType": (24, "uint32"),
+        "thumbData": (25, "bytes"),    # 图片一档内嵌缩略图（客户端 ≤32KB）
+        "imageType": (26, "uint32"),   # 0 普通 1 gif
+        "extension": (28, "string"),
+        "fielName": (31, "string"),    # 文件名，字段名就是这个拼写
     },
 }
+
+# BMessage.contentType（单聊口径）。CsMsgType 到它的映射：1→1、2→2、3→6、4→4
+BM_CONTENT_TYPE = {"text": 1, "image": 2, "voice": 4, "file": 6}
+# 私人助理消息的 logicType
+LOGIC_TYPE_ASSISTANT = 1
+# 文件头加密方式（fileEncryptType），SIMPLE：只加密文件头 32 字节。
+# 数值以单聊客户端为准，仓库里没有定义；这里取 1，服务端看不到明文、原样透传，测试不依赖具体取值。
+FILE_ENCRYPT_SIMPLE = 1
+FILE_HEAD_ENCRYPT_BYTES = 32
 
 # 私人助理消息在 MESChat.msgType 里的取值（im.cs.proto，暂定 12；服务端目前不校验）
 CS_CHAT_MSG_TYPE = 12
@@ -362,4 +387,5 @@ def _skip(buf, pos, wire):
 
 
 __all__ = ["encode", "decode", "SCHEMA", "CS_DIRECTION", "CS_SENDER_TYPE", "CS_MSG_TYPE",
-           "CS_CHAT_MSG_TYPE", "CS_SYS_CODE"]
+           "CS_CHAT_MSG_TYPE", "CS_SYS_CODE", "BM_CONTENT_TYPE", "LOGIC_TYPE_ASSISTANT",
+           "FILE_ENCRYPT_SIMPLE", "FILE_HEAD_ENCRYPT_BYTES"]

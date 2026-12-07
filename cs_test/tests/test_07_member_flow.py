@@ -14,19 +14,32 @@
 可选：CS_MEMBER_CLIENT_TYPE（默认 2=H5，不受版本门控）、CS_MEMBER_APP_VERSION、CS_MEMBER_CHANNEL_TYPE、
 CS_FLOW_TIMEOUT（等下行的秒数，默认 10）
 
-对应验收：4、5（文字双向收发）、6（seq 连续、未读）、13（结束后新开接待）、19、20（密文链路）；
+另有附件往返（图片、文件、语音）：服务端不参与上传，附件地址和文件密钥在加密的 BMessage 里，
+所以这里不真的上传对象存储，消息体里的地址指向 `cs-selftest.invalid`（见 cs_test/member_crypto.py 的
+sample_attachment）。验证的是服务端对三种类型正文的存储、转发、类型标记和大小上限。
+
+对应验收：4、5（文字和附件双向收发）、6（seq 连续、未读）、13（结束后新开接待）、19、20（密文链路）；
 门控对应 2026-12-03 的门槛（超签和通配 2.31.0、上架 1.5.6）。
+附件用例的可选配置：CS_OVERSIZE_BYTES（超限用例里的超大字段字节数，默认 160000，要大于
+cs.limit.text_cipher_bytes + cs.limit.thumb_bytes，默认两者合计 81920）。
 """
 
 import base64
+import os
 import time
 import uuid
 
 import pytest
 
 from cs_test.client import CS_OK, CsMemberClient
-from cs_test.member_codec import CS_MSG_TYPE, CS_SENDER_TYPE, CS_SYS_CODE, decode
-from cs_test.member_crypto import bi_reply_body
+from cs_test.member_codec import BM_CONTENT_TYPE, CS_MSG_TYPE, CS_SENDER_TYPE, CS_SYS_CODE, decode
+from cs_test.member_crypto import (
+    ATTACH_KINDS,
+    CS_MSG_TYPE_OF,
+    bi_reply_body,
+    bi_reply_body_of,
+    sample_attachment,
+)
 from cs_test.member_ws import NON_ERR, CsWsClient
 from cs_test.settings import env, first_env, member_http, member_ws_url
 
@@ -57,7 +70,7 @@ def member(allow_write):
     http = CsMemberClient(url, token, uid)
     status, key = http.key()
     assert status == 200 and key and key["code"] == 0, f"/cs/v1/key 失败: HTTP {status} {key!r}"
-    return {"ws_url": ws_url, "token": token, "uid": int(uid), "key": key}
+    return {"ws_url": ws_url, "token": token, "uid": int(uid), "key": key, "http": http}
 
 
 @pytest.fixture(scope="module")
@@ -200,3 +213,129 @@ def test_old_app_gated_h5_receives(member, agent):
             _end_quietly(agent, sid)
         h5.close()
         old_app.close()
+
+
+# ── 附件：图片、文件、语音 ──
+
+CODE_PARAM_INVALID = 40001   # assistantsrv CodeParamInvalid：文件、语音正文超过兜底上限
+CODE_IMAGE_TOO_LARGE = 41302  # assistantsrv CodeImageTooLarge：图片正文（含内嵌缩略图）超限
+THUMB_DATA_MAX = 32 * 1024    # 客户端开发指南：一档内嵌缩略图 ≤ 32KB，用最大值测正常发送
+
+
+def _oversized(kind):
+    """造一条正文超限的附件消息，返回 (BMessage 字段, 期望的错误码)。
+
+    图片：内嵌缩略图超过 cs.limit.text_cipher_bytes + thumb_bytes（默认合计 80KB）→ 41302。
+    文件、语音：正文只做兜底（cs.limit.text_cipher_bytes，默认 16KB）→ 40001。
+    """
+    n = int(env("CS_OVERSIZE_BYTES") or 160000)
+    bm, _ = sample_attachment(kind)
+    if kind == "image":
+        bm["thumbData"] = os.urandom(n)
+        return bm, CODE_IMAGE_TOO_LARGE
+    bm["content"] = "x" * n
+    return bm, CODE_PARAM_INVALID
+
+
+def _same_fields(got, want, what):
+    """want 里的每个字段，解出来都必须原样一致（地址、密钥、文件名、大小、缩略图等服务端都不能改）。"""
+    for k, v in want.items():
+        assert got[k] == v, f"{what} 的 {k} 不一致：{got[k]!r} != {v!r}"
+
+
+@pytest.mark.parametrize("kind", ATTACH_KINDS)
+def test_attachment_round_trip(member, agent, kind):
+    """会员发附件 → 客服时间线原样解出 → 客服回复附件 → 会员收到密文，历史里类型一致 → 超限回复被拒。
+
+    不真的上传对象存储：地址是 cs-selftest.invalid，服务端本来就看不到也不碰附件文件。
+    """
+    uid, key = member["uid"], member["key"]
+    thumb = THUMB_DATA_MAX if kind == "image" else 0
+    ws = _connect(member)
+    sid = None
+    try:
+        # 1. 会员发附件；同一个 clientMsgId 重发拿到同一个 seq（附件已传、CS_CHAT 失败时重发复用原地址）
+        up, _ = sample_attachment(kind, thumb_bytes=thumb)
+        sent = ws.send_attachment(kind, up)
+        assert sent["errcode"] == NON_ERR, f"{kind} CS_CHAT_ACK errcode={sent['errcode']}（0x{sent['errcode']:04x}）"
+        assert sent["seq"] > 0, f"ACK 没带 seq: {sent!r}"
+        again = ws.send_attachment(kind, up, client_msg_id=sent["client_msg_id"])
+        assert again["seq"] == sent["seq"], f"重复 clientMsgId 应返回原 seq：{sent['seq']} vs {again['seq']}"
+        sid = _find_session(agent, uid)["sessionId"]
+
+        # 2. 客服时间线：类型标记对，解出的 BMessage 和会员发的一致；同一条只有一份
+        msgs = _ok(agent.timeline(uid, limit=30), "时间线")["msgs"]
+        mine = [m for m in msgs if m["clientMsgId"] == sent["client_msg_id"]]
+        assert len(mine) == 1, f"时间线里应正好有一条 clientMsgId={sent['client_msg_id']}：{len(mine)} 条"
+        m = mine[0]
+        assert m["seq"] == sent["seq"] and m["senderType"] == CS_SENDER_TYPE["CS_SENDER_USER"]
+        assert m["msgType"] == CS_MSG_TYPE_OF[kind], f"msgType 应为 {CS_MSG_TYPE_OF[kind]}：{m['msgType']}"
+        got = decode("BMessage", base64.b64decode(m["body"]))
+        assert got["contentType"] == BM_CONTENT_TYPE[kind], "明文里文件的 contentType 是 6，其余同 CsMsgType"
+        _same_fields(got, up, f"会员{kind}")
+
+        # 3. 客服回复附件：返回的消息类型对，会员收到 0x7004
+        down, _ = sample_attachment(kind, thumb_bytes=thumb)
+        r = _ok(agent.reply(sid, bi_reply_body_of(down), "cs-selftest-" + uuid.uuid4().hex,
+                            msg_type=CS_MSG_TYPE_OF[kind]), f"客服回复{kind}")
+        reply_seq = r["sent"]["seq"]
+        assert r["sent"]["msgType"] == CS_MSG_TYPE_OF[kind]
+        assert reply_seq > sent["seq"]
+        d = ws.recv_deliver(match=lambda x: x["seq"] == reply_seq)
+        chat = d["chat"]
+        assert d["contentType"] == CS_MSG_TYPE_OF[kind], f"下行 contentType 应为 {CS_MSG_TYPE_OF[kind]}：{d['contentType']}"
+        assert d["sysCode"] == CS_SYS_CODE["CS_SYS_NONE"]
+        assert chat["sFromId"] == key["assistantUid"] and chat["encrypt"] == 1 and chat["sContent"]
+        # 密文里不能出现明文的地址和文件密钥（验收 19、20 的下行方向）
+        assert down["url"].encode() not in chat["sContent"] and down["teaKey"] not in chat["sContent"], \
+            "下行正文里出现了明文地址或文件密钥，加密没生效"
+        ws.deliver_ack(d)
+        rack = ws.read(reply_seq)
+        assert rack["errcode"] == NON_ERR and rack["readSeq"] >= reply_seq
+
+        # 4. 客服时间线里回复也能解出原样的 BMessage
+        msgs = _ok(agent.timeline(uid, limit=30), "时间线")["msgs"]
+        rep = [x for x in msgs if x["seq"] == reply_seq]
+        assert len(rep) == 1 and rep[0]["msgType"] == CS_MSG_TYPE_OF[kind]
+        _same_fields(decode("BMessage", base64.b64decode(rep[0]["body"])), down, f"客服{kind}")
+
+        # 5. 会员历史（/cs/v1/msg/by_seq）：两条附件的类型对、只有密文，没有明文地址
+        status, page = member["http"].msg_by_seq(base_seq=0, count=30, direction=1)
+        assert status == 200 and page["code"] == 0, f"by_seq 失败: HTTP {status} {page!r}"
+        by_seq = {x["seq"]: x for x in page["msgs"]}
+        for seq, want_sender in ((sent["seq"], CS_SENDER_TYPE["CS_SENDER_USER"]),
+                                 (reply_seq, CS_SENDER_TYPE["CS_SENDER_ASSISTANT"])):
+            h = by_seq.get(seq)
+            assert h is not None, f"历史里没有 seq={seq} 的消息：{sorted(by_seq)}"
+            assert h["msgType"] == CS_MSG_TYPE_OF[kind] and h["senderType"] == want_sender
+            assert h["cipher"] and h["cipher"]["cipherData"], "历史里应只有密文"
+            assert up["url"].encode() not in h["cipher"]["cipherData"]
+            assert down["url"].encode() not in h["cipher"]["cipherData"]
+
+        # 6. 客服回复超限：被拒绝，不产生消息
+        big, want_code = _oversized(kind)
+        big_id = "cs-selftest-" + uuid.uuid4().hex
+        rej = agent.reply(sid, bi_reply_body_of(big), big_id, msg_type=CS_MSG_TYPE_OF[kind])
+        assert rej.code == want_code, f"超限回复应返回 {want_code}：{rej!r}"
+        msgs = _ok(agent.timeline(uid, limit=30), "时间线")["msgs"]
+        assert not any(x["clientMsgId"] == big_id for x in msgs), "超限回复被拒绝后不该落库"
+
+        _ok(agent.end(sid), "客服结束")
+        sid = None
+    finally:
+        if sid:
+            _end_quietly(agent, sid)
+        ws.close()
+
+
+@pytest.mark.parametrize("kind", ATTACH_KINDS)
+def test_member_oversized_attachment_rejected(member, kind):
+    """会员发的附件正文超限：CS_CHAT_ACK 带业务码、没有 seq。校验在建接待之前，不会产生接待和消息。"""
+    bm, want = _oversized(kind)
+    ws = _connect(member)
+    try:
+        sent = ws.send_attachment(kind, bm)
+        assert sent["errcode"] == want, f"{kind} 超限应返回 {want}，实际 errcode={sent['errcode']}"
+        assert sent["seq"] == 0, f"被拒绝的消息不该有 seq：{sent!r}"
+    finally:
+        ws.close()

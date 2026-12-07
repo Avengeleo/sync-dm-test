@@ -24,7 +24,8 @@ cs_test/
     ├── test_04_member_codec.py   # protobuf 编解码，参考字节来自 protoc（离线，无需服务）
     ├── test_05_member_live.py    # 会员 /cs/v1 实际调用，需要会员 token
     ├── test_06_member_ws_codec.py  # 长连接帧体、TEA、RSA、会员密文、CsWsClient 收发（离线，无需服务）
-    ├── test_07_member_flow.py    # 会员 ↔ 客服完整往返 + 版本门控（测试环境，需 CS_ALLOW_WRITE=1）
+    ├── test_07_member_flow.py    # 会员 ↔ 客服完整往返（文字、图片、文件、语音）+ 超限拒绝 + 版本门控（测试环境，需 CS_ALLOW_WRITE=1）
+    ├── test_08_member_attachment_codec.py  # 附件 BMessage 编码（对照 BI 前端）、附件加密规则、上行帧（离线，无需服务）
     └── test_10_unit_repos.py     # 调用 go test / node --test（单元，需 CS_RUN_UNIT=1）
 ```
 
@@ -78,6 +79,7 @@ $env:CS_ALLOW_WRITE="1"          # 可选：幂等写
 | `CS_MEMBER_CLIENT_TYPE` | test_07 会员连接的端类型 | `2`（H5，不受版本门控） |
 | `CS_MEMBER_APP_VERSION` / `CS_MEMBER_CHANNEL_TYPE` | test_07 登录带的版本号、渠道 | `IM_NEW_APP_VERSION` 或 `9.9.9` / 不上报 |
 | `CS_FLOW_TIMEOUT` | test_07 等下行的秒数 | `10` |
+| `CS_OVERSIZE_BYTES` | test_07 附件超限用例里超大字段的字节数，要大于 `cs.limit.text_cipher_bytes + thumb_bytes` | `160000`（服务端默认合计 81920） |
 | `CS_ALLOW_WRITE` | 设为 `1` 才执行写操作 | 关闭 |
 | `CS_RUN_UNIT` | 设为 `1` 才执行单元自测 | 关闭 |
 | `CS_IM_REPO` / `CS_BI_WEB_REPO` / `CS_BI_API_REPO` | 本地仓库路径 | sync-dm-test 的同级目录 |

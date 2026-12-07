@@ -190,7 +190,9 @@ def test_member_cipher_decrypts_like_crypto_srv(text):
 
 def test_bi_reply_body_is_base64_bmessage():
     msg = decode("BMessage", base64.b64decode(bi_reply_body("客服回复")))
-    assert msg == {"contentType": 1, "content": "客服回复"}
+    # decode 会带出 schema 里所有字段（附件字段取默认值），只比文字消息用到的两个，其余必须是默认值
+    assert msg["contentType"] == 1 and msg["content"] == "客服回复"
+    assert not msg["url"] and not msg["teaKey"] and not msg["logicType"]
 
 
 # ── CsWsClient 的收发逻辑（假连接，不需要服务）──

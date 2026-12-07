@@ -16,7 +16,7 @@ import uuid
 import websocket  # websocket-client
 
 from cs_test.member_codec import CS_CHAT_MSG_TYPE, CS_MSG_TYPE, decode, encode
-from cs_test.member_crypto import member_cipher, text_bmessage
+from cs_test.member_crypto import CS_MSG_TYPE_OF, member_cipher, text_bmessage
 from im_test import frame
 from im_test.client import ImWsClient, NON_ERR
 
@@ -85,6 +85,18 @@ class CsWsClient(ImWsClient):
 
     def send_text(self, text, client_msg_id=None, client_version="", ack_timeout=None):
         """CS_CHAT 发一条文字，等 CS_CHAT_ACK。返回 {errcode, seq, sendtime, client_msg_id}。"""
+        return self.send_bmessage(CS_MSG_TYPE["CS_TEXT_MSG"], text_bmessage(text), client_msg_id,
+                                  client_version, ack_timeout)
+
+    def send_attachment(self, kind, bmessage, client_msg_id=None, client_version="", ack_timeout=None):
+        """CS_CHAT 发一条图片、文件或语音。bmessage 是明文 BMessage 字段（member_crypto.sample_attachment）。
+        帧里没有任何附件字段，只有 contentType；地址和 teaKey 都在加密的 BMessage 里。"""
+        return self.send_bmessage(CS_MSG_TYPE_OF[kind], encode("BMessage", bmessage), client_msg_id,
+                                  client_version, ack_timeout)
+
+    def send_bmessage(self, content_type, plain, client_msg_id=None, client_version="", ack_timeout=None):
+        """CS_CHAT 发一条已经序列化好的明文 BMessage（这里加密），等 CS_CHAT_ACK。
+        content_type 是 CsMsgType（1 文字、2 图片、3 文件、4 语音）。"""
         if not self.key:
             raise ValueError("先用 /cs/v1/key 的返回设置 key")
         client_msg_id = client_msg_id or "cs-selftest-" + uuid.uuid4().hex
@@ -95,10 +107,10 @@ class CsWsClient(ImWsClient):
                 "sMsgId": client_msg_id,
                 "msgType": CS_CHAT_MSG_TYPE,
                 "encrypt": 1,
-                "sContent": member_cipher(text_bmessage(text), self.key["assistantPublicKey"]),
+                "sContent": member_cipher(plain, self.key["assistantPublicKey"]),
                 "encryptVersion": self.key["assistantKeyVer"],
             },
-            "contentType": CS_MSG_TYPE["CS_TEXT_MSG"],
+            "contentType": content_type,
             "lang": self.lang,
             "clientVersion": client_version or (self.app_version or ""),
         })
