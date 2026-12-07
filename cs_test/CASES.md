@@ -19,18 +19,18 @@
 |---|---|---|---|---|---|
 | 1、33、34 | 官方分类，客服号与私人助理分开 | A-1 | 客户端 | 手工（App） | 手工 |
 | 2 | H5 未登录 | A-6 | 服务端 + 客户端 | `test_03_member_auth.py`（/cs/v1 未登录 401） | 自动（需环境）/ 手工（H5 提示） |
-| 3 | 只打开不建会话 | S-2 | 单元 + 黑盒 | `acceptance_test.go` 的 `TestAcceptNoSessionWithoutSend`；`test_05`：summary 只读，两次调用 readSeq、unread 不变 | 单元已覆盖 / 自动（需会员 token） |
-| 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；上行帧和密文格式：`test_06`；超限拦截候选 `biz/send_test.go` | 自动（需环境，文字）/ 自动（离线）/ 图片、文件、语音待补 |
-| 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 降序、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；候选 `assistant-srv/store/query_test.go` | 自动（需环境）/ 候选单元 |
+| 3 | 只打开不建会话 | S-2 | 单元 + 黑盒 | `acceptance_test.go` 的 `TestAcceptNoSessionWithoutSend`；`test_05`：summary 只读，两次调用 readSeq、unread 不变 | 单元已覆盖 / dev 已跑通（`test_05`，2026-12-07） |
+| 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；上行帧和密文格式：`test_06`；超限拦截候选 `biz/send_test.go` | dev 已跑通（文字，`test_07`，2026-12-07）/ 自动（离线）/ 图片、文件、语音待补 |
+| 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 升序（契约 R1）、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；候选 `assistant-srv/store/query_test.go` | dev 已跑通（`test_05`、`test_07`，2026-12-07）/ 候选单元 |
 | 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写 | 单元已覆盖 / 自动（本地）/ dev 已核对读接口与状态幂等写（第 5 节） |
 | 12 | 没有转接 | F-3 | 前端单元 | 候选 `sync-bi-web/.../CsConsole/__tests__/logic.test.js` | 候选单元 |
-| 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待） | 单元已覆盖 / 自动（需环境，13） |
+| 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待） | 单元已覆盖 / dev 已跑通（`test_07`，13，2026-12-07） |
 | 15、16、22 | 角色判断、绑定、校验 | B-1、B-3 | 黑盒（本地） | `test_01`（未登录、错误密钥拒绝）；`test_02`（配置读取）；绑定写入待补 | 自动（本地，读）/ dev 已核对绑定与昵称校验（第 5 节）；编辑、解绑待补 |
 | 17、18、30 | 会话记录字段、用户详情跳转、无导出 | B-9、B-11、F-6、F-7 | 黑盒 + 手工 | `test_02`：records 的 sessions 与 total；导出与跳转手工 | 自动（本地）/ dev 已核对 records 接口与页面（第 5 节）/ 手工 |
 | 19、20、21 | 解密查看、库内只有密文、附件地址鉴权 | P0-1、S-9、B-12、F-5 | 离线 + 黑盒 + 单元 + 手工 | `test_04`：CsCipher 三字段原样保留；`test_06`：会员密文按 crypto-srv 的步骤解开（已和 Go 实现交叉验证）；`test_07`：客服时间线解出的明文和会员发的一致；候选 `crypto-srv/handler/cs_stored_test.go` | 自动（离线）/ 自动（需环境）/ 手工（库内密文、附件） |
 | 23、35 | 用户端名称、标题、不展示接入记录 | A-2、S-6 | 客户端 | 手工 | 手工 |
 | 24～27 | 工作台布局、版本号、更早接待、只有进行中和待接入 | B-6、S-10、F-3 | 黑盒 + 前端单元 + 手工 | `test_02`：serving、pending、records；候选 `csCenter.test.js`；布局手工 | 自动（本地）/ dev 已核对工作台弹窗与 WS（第 5 节）/ 候选单元 / 手工 |
-| 28、29 | 欢迎语、结束语多语言回退 | B-4、S-2、S-4 | 单元 + 黑盒 | 候选 `assistant-srv/conf` 与 biz；`csCenter/__tests__/mapping.test.js`（需核对回退逻辑）；`test_07` 只断言会员收到结束语（sysCode=2） | 候选单元 / 自动（需环境，收到与否） |
+| 28、29 | 欢迎语、结束语多语言回退 | B-4、S-2、S-4 | 单元 + 黑盒 | 候选 `assistant-srv/conf` 与 biz；`csCenter/__tests__/mapping.test.js`（需核对回退逻辑）；`test_07` 断言会员收到结束语（sysCode=2） | 候选单元 / dev 已跑通（`test_07`，2026-12-07；dev 需先配置简中结束语，见第 5.6 节） |
 | 31 | 后台录音 | F-4 | 手工 | 手工 | 手工 |
 | 32 | 顶部图标未读与提示音（弹窗开着这条时不响） | B-8、F-2 | 前端单元 + 手工 | 候选 `CsConsole/__tests__/logic.test.js`；提示音手工 | 候选单元 / 手工 |
 | — | 下行版本门控（2026-12-03：超签和通配 2.31.0，上架 1.5.6，H5 不门控） | 门控 | 单元 + 黑盒 | `im-common/gate/assistant_cmd_test.go`、`im-gateway/handler/mq` 的私人助理用例；`test_07` 的 `test_old_app_gated_h5_receives`（同一会员 H5 收到、超签 App 2.30.9 收不到） | 单元已覆盖 / 自动（需环境） |
@@ -49,7 +49,7 @@
   5. 会员已读上报 → readSeq 前移（`test_07`）
   6. 客服结束接待 → 会员收到结束语；会员再发消息 → 新建接待（`test_07`）
 - 预期：同一时间只有一条未结束接待；历史按 seq 连续
-- 状态：自动（需环境，`CS_ALLOW_WRITE=1`，客服在线且未满）。只覆盖文字；图片、文件、语音待补
+- 状态：dev 已跑通（`test_07`，`CS_ALLOW_WRITE=1`，客服在线且未满，2026-12-07）。只覆盖文字；图片、文件、语音待补
 
 ### F2 客服上下线与补分配（对应 7～11）
 - 步骤：客服 A 上线 → 待接入有人则分配 → 名下有进行中时点离线为「申请离线」，会话不转移、不再接新 → 全部结束后自动离线 → 上限调高时在线客服补分配
@@ -94,8 +94,8 @@
 - 会员侧黑盒（`test_03`、`test_05`、`test_07`）要连测试环境的 http-gateway 和 im-gateway，本地没有 identify 服务，只能在测试环境跑。会员配置可直接复用 im_test 的 `IM_WS_URL`、`IM_HTTP_BASE_URL`、`IM_TOKEN`、`IM_USER_ID`。
 - `test_07` 只覆盖文字；图片、文件、语音要走 S3 直传，待补。
 - 超时的黑盒需要在测试环境调短 `cs.session.timeout`，没做；逻辑由单元覆盖。
-- bi-api 反代已合入 develop（`bf83eda1`），dev 已部署，`/admin/cs/*` 不再返回 404。`test_02` 的 bi 模式本轮在已登录页面里按同样断言核对通过；pytest 没有重跑 `test_02`，因为 `.env` 里的 `BI_TOKEN` 已过期。
-- 会员 `IM_TOKEN` / `IM_USER_ID` 已过期，`test_05`、`test_07` 在 dev 上还没跑。
+- bi-api 反代已合入 develop（`bf83eda1`），dev 已部署，`/admin/cs/*` 不再返回 404。`test_02` 的只读用例 2026-12-07 用更新后的 `BI_TOKEN` 跑通（写用例未开 `CS_ALLOW_WRITE`，未跑）。
+- 会员 `IM_TOKEN` / `IM_USER_ID`（dev 测试会员）2026-12-07 已更新，`test_05`、`test_07` 已在 dev 跑通（见第 5.6 节）。
 - 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
 
 ## 5. dev 环境自测记录（2026-12-05）
@@ -148,5 +148,47 @@
 
 ### 5.5 本轮未覆盖
 
-- `test_05`、`test_07`：需要有效的会员 `IM_TOKEN` 和 `IM_USER_ID`。跑 `test_07` 时要设 `CS_ALLOW_WRITE=1`，会员会发带 `[cs-selftest]` 前缀的文字，结束时会结束自己开的接待。
-- 图片、文件、语音、欢迎语和结束语的修改、解绑（40902、40903）、操作日志、提示音。
+- （12-05 记录，已于 12-07 补跑，见第 5.6 节）`test_05`、`test_07` 需要有效的会员 `IM_TOKEN` 和 `IM_USER_ID`。跑 `test_07` 时要设 `CS_ALLOW_WRITE=1`，会员会发带 `[cs-selftest]` 前缀的文字，结束时会结束自己开的接待。
+- 图片、文件、语音、欢迎语和结束语的修改、解绑（40902、40903）、操作日志、提示音。（欢迎语、结束语已在 12-07 配置，见 5.6）
+
+### 5.6 2026-12-07 会员侧补跑
+
+环境：
+
+- 会员：dev 测试会员，`IM_TOKEN`、`IM_USER_ID` 已更新（`.env`，不入库）。
+- 客服：账号 107，已绑定，上限 5，在线。
+- BI：`BI_TOKEN` 更新为 bi-web 的登录态，已核对与浏览器 token 一致。
+- 写操作：`test_07` 使用 `CS_ALLOW_WRITE=1`。
+
+结果：
+
+| 用例 | 结果 |
+|---|---|
+| `test_02`（只读） | 全部通过，写用例（`test_status_idempotent_write`）未开 `CS_ALLOW_WRITE`，跳过 |
+| `test_05` | 6 条通过；`test_mute_idempotent_write` 未开写，跳过 |
+| `test_07` | 2 条全部通过 |
+
+`test_07` 覆盖的内容：
+
+- 会员发文字，同一 `clientMsgId` 重发返回原 seq（去重）。
+- 客服时间线解出的明文与会员发的一致（密文链路）。
+- 客服回复下行 0x7004：发送方为私人助理 uid，`encrypt=1`，下发后会员有未读。
+- 会员已读上报，客服已读上报。
+- 客服结束：会员收到结束语（sysCode=2），会话有 `endedAt`。
+- 结束后会员再发消息，进入新接待（验收 13）。
+- 版本门控：同一会员的 H5 收到客服回复，超签 App 2.30.9 收不到。
+
+问题与处理：
+
+1. **dev 结束语缺失（配置问题）。** 首次 `test_07` 在第 6 步失败：会员没收到结束语。原因是 dev 的 `sys_prompt` 只配了「消息已保存」（kind 3、4），欢迎语（kind 1）和结束语（kind 2）为空。`assistant-srv/biz/end.go` 的 `endPrompt` 在没有文案时不写结束语，所以会员收不到。已在 dev 的 BI 配置里补上简中欢迎语和结束语，文案带 `[自测]` 前缀，原有 4 条「消息已保存」文案保留。开发指南要求简中必填，dev 上缺配置需要跟进。
+2. **`test_05` 的 `msg_by_seq` 断言改为升序。** 原断言要求降序，但契约 R1 的响应字段写明 `msgs` 为 seq 升序，服务端返回正确，修正的是测试用例。
+3. **测试框架两处修复（`cs_test/client.py`）。**
+   - `CsMemberClient.call()` 对 200 且空响应体的接口也解码。`/cs/v1/summary` 在会员没有会话时返回空体，这是合法的 protobuf（字段全为默认值），之前被误判为失败。
+   - `CsBiClient` 的 `session(sid)` 方法被 `BaseClient.session`（`requests.Session`）遮住，改名为 `session_detail(sid)`，`test_07` 同步修改。
+
+本轮未覆盖：
+
+- 图片、文件、语音的会员端往返（`test_07` 只覆盖文字）。
+- 超时自动结束（需要把 `cs.session.timeout` 调短）。
+- 两个会员同时进待接入、分配给不同客服（需要多个会员账号）。
+- BI 写用例：`test_02` 的状态幂等写、`test_05` 的 mute 幂等写（需要 `CS_ALLOW_WRITE=1` 单独跑）。
