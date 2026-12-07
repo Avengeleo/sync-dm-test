@@ -102,7 +102,7 @@
 - 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
 - **「最近操作」没有查询接口（B-10）。** assistant-srv 会写操作日志：分配、结束（含超时）、改文案、上下线、绑定和解绑都有写入。但没有查询 RPC，assistant-gateway 没有对应路由，bi-web 也没接（`csCenter/source/index.js` 里有注释说明）。F6 的最后一步现在无法验收。
 - **欢迎语、结束语没有默认文案。** 后台没配时服务端不写（`assistant-srv/biz/send.go` 的 `welcomeDoc`、`end.go` 的 `endPrompt`），会员收不到，也不报错。stg、生产上线前要先在 BI 配好简中欢迎语和结束语，见 5.6 问题 1。
-- **下行 `msgType` 要改成 1001。** james 的 `ad3f047` 把下行 `MESChat.msgType` 从 12 改成了 1001，这个提交在 `feature/personal_assistant` 上，还没合 develop。cs_test 的 `CS_CHAT_MSG_TYPE`（`member_codec.py`）还是 12，`test_06` 的参考字节也按 12 编码。dev 重新部署后要一起改。`test_07` 不校验下行的 `msgType`，不会因此失败。
+- **`MESChat.msgType` 取值。** sync-dm-im 的 `ad3f047`（2026-12-05）已把私人助理的 `msgType` 固定为 1001，已合 develop。cs_test 的 `CS_CHAT_MSG_TYPE` 和 `test_06` 的参考字节已改为 1001（2026-12-07），dev 上 `test_07` 校验下行为 1001 并通过。仍有两处待确认：`sync-dm-im` 的《客户端开发指南》第 5、7 节还写 12（暂定），和代码不一致；上行 `msgType` 服务端不校验，客户端实际发的值未验证。
 
 ## 5. dev 环境自测记录（2026-12-05、12-07）
 

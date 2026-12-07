@@ -24,6 +24,7 @@ from cs_test.member_crypto import (
     bi_reply_body_of,
     decrypt_attachment,
     encrypt_attachment,
+    pkcs7_unpad,
     sample_attachment,
     tea_decrypt,
 )
@@ -149,7 +150,7 @@ def test_ws_send_attachment_frame(kind):
     chat = up["chat"]
     assert chat["msgType"] == CS_CHAT_MSG_TYPE and chat["encrypt"] == 1
     bc = decode("BContent", chat["sContent"])
-    plain = tea_decrypt(bc["cipherData"], _rsa_decrypt_pkcs1v15(bc["secretKey"])).rstrip(b"\x00")
+    plain = pkcs7_unpad(tea_decrypt(bc["cipherData"], _rsa_decrypt_pkcs1v15(bc["secretKey"])))
     got = decode("BMessage", plain)
     assert got["contentType"] == BM_CONTENT_TYPE[kind]
     for k, v in bm.items():

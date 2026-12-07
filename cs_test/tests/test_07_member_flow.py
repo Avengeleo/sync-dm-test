@@ -32,7 +32,14 @@ import uuid
 import pytest
 
 from cs_test.client import CS_OK, CsMemberClient
-from cs_test.member_codec import BM_CONTENT_TYPE, CS_MSG_TYPE, CS_SENDER_TYPE, CS_SYS_CODE, decode
+from cs_test.member_codec import (
+    BM_CONTENT_TYPE,
+    CS_CHAT_MSG_TYPE,
+    CS_MSG_TYPE,
+    CS_SENDER_TYPE,
+    CS_SYS_CODE,
+    decode,
+)
 from cs_test.member_crypto import (
     ATTACH_KINDS,
     CS_MSG_TYPE_OF,
@@ -162,6 +169,7 @@ def test_member_agent_round_trip(member, agent):
         chat = d["chat"]
         assert chat["sFromId"] == key["assistantUid"], f"下行发送方应为私人助理 uid：{chat['sFromId']}"
         assert chat["encrypt"] == 1 and chat["sContent"], "客服回复下行应为密文"
+        assert chat["msgType"] == CS_CHAT_MSG_TYPE, f"下行 MESChat.msgType 应固定为 {CS_CHAT_MSG_TYPE}：{chat['msgType']}"
         assert d["contentType"] == CS_MSG_TYPE["CS_TEXT_MSG"] and d["sysCode"] == CS_SYS_CODE["CS_SYS_NONE"]
         assert d["unread"] >= 1, f"下发后会员应有未读：{d['unread']}"
         ws.deliver_ack(d)
@@ -286,6 +294,7 @@ def test_attachment_round_trip(member, agent, kind):
         assert d["contentType"] == CS_MSG_TYPE_OF[kind], f"下行 contentType 应为 {CS_MSG_TYPE_OF[kind]}：{d['contentType']}"
         assert d["sysCode"] == CS_SYS_CODE["CS_SYS_NONE"]
         assert chat["sFromId"] == key["assistantUid"] and chat["encrypt"] == 1 and chat["sContent"]
+        assert chat["msgType"] == CS_CHAT_MSG_TYPE, f"下行 MESChat.msgType 应固定为 {CS_CHAT_MSG_TYPE}：{chat['msgType']}"
         # 密文里不能出现明文的地址和文件密钥（验收 19、20 的下行方向）
         assert down["url"].encode() not in chat["sContent"] and down["teaKey"] not in chat["sContent"], \
             "下行正文里出现了明文地址或文件密钥，加密没生效"

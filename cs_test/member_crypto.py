@@ -1,7 +1,8 @@
 """会员上行密文：RSA + TEA 混合加密（纯 Python，不引入新依赖）。
 
 和服务端的约定（sync-dm-im/crypto-srv/handler/cs_member.go 的 CsToStored）：
-1. 明文是 BMessage 序列化，补零到 8 的整数倍（正好整块不补），服务端解密后剥掉末尾的 0。
+1. 明文是 BMessage 序列化，按 PKCS#7 补齐到 8 的整数倍（整块时补满 8 个字节，每个字节值为补齐长度），
+   服务端解密后严格去补齐（校验失败直接拒绝）。
 2. 随机 16 字节 TEA 密钥，16 轮，按 dm-common/utils/tea_encrypt 的 TeaEncryptBytes 加密
    （小端，只加密完整的块）。
 3. TEA 密钥用私人助理的 App 公钥（/cs/v1/key 的 assistantPublicKey，PKIX PEM）做 RSA PKCS#1 v1.5 加密。
@@ -65,10 +66,24 @@ def tea_decrypt(data, key, rounds=TEA_ROUNDS):
     return bytes(out)
 
 
-def zero_pad(data, block=TEA_BLOCK):
-    """客户端约定：补零到 block 的整数倍，正好整块时不补（同 crypto-srv 的 zeroPad）。"""
-    rem = len(data) % block
-    return bytes(data) + b"\x00" * ((block - rem) % block)
+def pkcs7_pad(data, block=TEA_BLOCK):
+    """客户端约定：PKCS#7 补齐到 block 的整数倍，整块时补满一块（同 crypto-srv 的 memberPad）。"""
+    n = block - len(data) % block  # 1..block
+    return bytes(data) + bytes([n]) * n
+
+
+def pkcs7_unpad(data, block=TEA_BLOCK):
+    """严格去 PKCS#7 补齐（同 crypto-srv 的 memberUnpad）：长度须为 block 的正整数倍，
+    末字节 n 在 1..block，末 n 个字节都等于 n，否则抛 ValueError。"""
+    data = bytes(data)
+    if not data or len(data) % block:
+        raise ValueError("member padding: bad length")
+    n = data[-1]
+    if n < 1 or n > block:
+        raise ValueError("member padding: bad pad length")
+    if data[-n:] != bytes([n]) * n:
+        raise ValueError("member padding: bad pad bytes")
+    return data[:-n]
 
 
 # ── RSA 公钥（PEM → n, e），只实现 DER 里用到的 SEQUENCE、INTEGER、BIT STRING ──
@@ -148,7 +163,7 @@ def member_cipher(plain, public_pem, tea_key=None, rand=os.urandom):
     n, e = load_rsa_public_key(public_pem)
     return encode("BContent", {
         "secretKey": rsa_encrypt_pkcs1v15(tea_key, n, e, rand),
-        "cipherData": tea_encrypt(zero_pad(plain), tea_key),
+        "cipherData": tea_encrypt(pkcs7_pad(plain), tea_key),
     })
 
 
@@ -243,7 +258,7 @@ def bi_reply_body_of(bmessage):
 
 
 __all__ = [
-    "tea_encrypt", "tea_decrypt", "zero_pad", "load_rsa_public_key", "rsa_encrypt_pkcs1v15",
+    "tea_encrypt", "tea_decrypt", "pkcs7_pad", "pkcs7_unpad", "load_rsa_public_key", "rsa_encrypt_pkcs1v15",
     "text_bmessage", "member_cipher", "bi_reply_body",
     "ATTACH_KINDS", "CS_MSG_TYPE_OF", "encrypt_attachment", "decrypt_attachment",
     "attachment_bmessage", "sample_attachment", "bi_reply_body_of",

@@ -194,8 +194,10 @@ LOGIC_TYPE_ASSISTANT = 1
 FILE_ENCRYPT_SIMPLE = 1
 FILE_HEAD_ENCRYPT_BYTES = 32
 
-# 私人助理消息在 MESChat.msgType 里的取值（im.cs.proto，暂定 12；服务端目前不校验）
-CS_CHAT_MSG_TYPE = 12
+# 私人助理消息在 MESChat.msgType 里的取值。sync-dm-im 的 im.cs.proto 和 assistant-srv 固定为 1001
+# （commit ad3f047，2026-12-05）；上行服务端不校验这个值，下行由服务端写死 1001。
+# 注意：sync-dm-im 的《客户端开发指南》第 5、7 节仍写 12（暂定），文档和代码未对齐，待确认。
+CS_CHAT_MSG_TYPE = 1001
 # CsSysCode（assistant_client.proto）：会员能收到的系统提示类别
 CS_SYS_CODE = {"CS_SYS_NONE": 0, "CS_SYS_WELCOME": 1, "CS_SYS_END": 2, "CS_SYS_SAVED": 3}
 
