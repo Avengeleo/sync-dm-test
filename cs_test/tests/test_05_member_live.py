@@ -51,7 +51,8 @@ def test_summary_does_not_create_session(member_client):
 def test_msg_by_seq_returns_ordered_page(member_client):
     body = _ok(*member_client.msg_by_seq(base_seq=0, count=30, direction=1))
     seqs = [m["seq"] for m in body["msgs"]]
-    assert seqs == sorted(seqs, reverse=True), f"OLDER 方向应按 seq 降序返回: {seqs}"
+    # 契约（R1 响应字段）：msgs 为 seq 升序，只含用户可见消息
+    assert seqs == sorted(seqs), f"msgs 应按 seq 升序返回: {seqs}"
     assert len(body["msgs"]) <= 30
     assert body["maxSeq"] >= body["minSeq"]
 

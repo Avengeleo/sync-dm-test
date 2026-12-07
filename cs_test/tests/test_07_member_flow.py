@@ -167,7 +167,7 @@ def test_member_agent_round_trip(member, agent):
         opened.remove(sid)
         end = ws.recv_deliver(match=lambda x: x["sysCode"] == CS_SYS_CODE["CS_SYS_END"])
         assert end["seq"] > reply_seq
-        detail = _ok(agent.session(sid), "会话详情")["session"]
+        detail = _ok(agent.session_detail(sid), "会话详情")["session"]
         assert detail["endedAt"] > 0, f"结束后应有 endedAt：{detail!r}"
 
         # 7. 结束后再发一条，进新的接待（验收 13）

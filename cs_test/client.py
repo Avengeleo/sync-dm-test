@@ -48,7 +48,8 @@ class CsBiClient(BaseClient):
 
     # ── 接待操作（会话由会员发第一条消息创建，见 tests/test_07_member_flow.py）──
 
-    def session(self, session_id):
+    def session_detail(self, session_id):
+        # 不能叫 session：BaseClient 里 self.session 是 requests.Session，会把同名方法遮住
         return self.get(f"{self.prefix}/sessions/{session_id}")
 
     def timeline(self, user_id, before_seq=0, limit=20):
@@ -103,7 +104,8 @@ class CsMemberClient:
             timeout=self.timeout,
         )
         body = None
-        if resp.status_code == 200 and resp.content:
+        # 200 且空响应体是合法的 protobuf（全部字段为默认值），也要解码成默认值
+        if resp.status_code == 200:
             body = decode(resp_msg, resp.content)
         return resp.status_code, body
 
