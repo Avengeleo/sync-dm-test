@@ -294,8 +294,9 @@ AssistantGatewayCfg:
   - `/admin/cs/internal/v1/me`：供 assistant-gateway 核对 BI 登录态（带内部密钥）。
 - **bi-admin 前面的 nginx、Cloudflare 要支持 WebSocket**：`/admin/cs/ws` 要转发 `Upgrade`、`Connection` 头；前端每 25 秒 ping 一次，assistant-gateway 75 秒收不到帧才断开，所以代理的读超时不要低于 60 秒（nginx 默认 60 秒正好够）。
 - 谁是客服：由超级管理员（BI 账号 `IsSupperAdmin = 1`）在「客服配置」里绑定，存在 assistant-srv；`/cs/admin/v1/config/*` 只认超级管理员。服务端不看 BI 角色。
-- BI 角色只影响前端入口：正式环境顶栏的客服图标只对有客服角色或权限的账号显示（`sync-bi-web/src/utils/csRole.js`，候选标识 `customer_service`、`cs_agent`、`客服`，或权限 `cs:console:enter`）；**测试和 stg 不看角色**，只要绑定了客服就显示。所以 develop 自测不用建角色，正式环境的角色标识见第 7 节。
-- 菜单：正式入口是一级菜单「客服中心」，按现有菜单流程（dev 后台加菜单，上线导出 SQL 到 stg 执行）。菜单没加之前，非生产环境可直接访问 `#/csCenter/records`、`#/csCenter/config`，develop 自测不用等菜单。顶栏的客服工作台不在菜单里。
+- 顶栏客服图标由服务端决定，不看 BI 角色：账号被超级管理员绑定为客服后，`GET /me` 才有数据，没绑定返回 40301，前端据此隐藏图标（`sync-bi-web/src/utils/csRole.js`）。原来按 BI 角色或权限判断，但 BI 登录接口不返回角色标识，`user.roles`、`user.permissions` 一直是空数组，正式环境图标永远不会出现，所以改了（任务 B-1）。
+- 菜单（任务 B-1，2026-12-07）：一级菜单「客服中心」下有「会话记录」（`records`）和「客服配置」（`config`）。DEV 已通过 BI 菜单管理配置好（菜单 ID 408、409、410），并新增角色「客服」（ID 314，只含客服中心和会话记录）。**stg、生产要执行 `cs_test/sql/2026-12-07-bi-cs-center-menu.sql`**（Archery，实例 app、库 admin）：它按 path 和角色名查找，不写死 ID，可重复执行；会给 `admin` 角色追加这三个菜单。其他角色需要看到「客服中心」，在 BI 角色管理里勾选，重新登录后生效（菜单在登录时缓存）。
+- 「客服配置」菜单只给超级管理员或管理角色，客服角色不要勾：`/cs/admin/v1/config/*` 服务端只认超级管理员，普通客服打开会返回 40305。顶栏的客服工作台不在菜单里。
 
 ### 4.7 im-gateway、http-gateway、apush、ipush
 
@@ -349,6 +350,6 @@ AssistantGatewayCfg:
 1. develop 的 MongoDB 版本，是否副本集、事务是否可用，以及新库账号（文档里的 O1）。
 2. 三个 topic 的规格，以及 Kafka 账号对这些 topic 的权限（文档里的 O3）。
 3. 三个新服务的 Jenkins 任务、ECR 仓库、EKS 部署由谁建。
-4. 「客服中心」菜单由谁加；正式环境的 BI 客服角色标识（任务 B-1，见 4.6）。develop 自测不受影响。
+4. 「客服中心」菜单和「客服」角色：DEV 已配好，stg、生产由谁在 Archery 上执行 `cs_test/sql/2026-12-07-bi-cs-center-menu.sql`（任务 B-1，见 4.6）。develop 自测不受影响。
 5. 自测网络：会员侧用例（test_03、05、07）要连测试环境的 http-gateway 和 im-gateway。如果跑用例的机器访问这些域名被 Cloudflare 拦截，需要加白名单或走 VPN（2026-12-04 从开发 Mac 访问 bi-admin 域名是通的）。
 6. 生产环境的开关和告警（`dispatch.mode` 灰度、`/metrics` 抓取、待接入堆积、drain 失败、下行投递失败告警）不在这次 develop 自测范围内，上线前另行配置。
