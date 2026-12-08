@@ -62,7 +62,7 @@
 
 ### F4 BI 断线重连补齐（对应 24～27）
 - 步骤：客服工作台连接中断 → 期间会员发消息 → 重连 → 经 assistant-gateway 按 seq 补齐，不重复、不丢
-- 状态：待补（前端 `connection.test.js` 候选；后端 WS 重放待确认）
+- 状态：dev 已跑通（`test_09_bi_reconnect.py`，2026-12-08，见 5.10）。服务端不重放历史（`assistant-gateway/service/agent_ws.go`），断线期间的消息只能靠 HTTP 补齐，用例按前端「往更新补齐」的口径（`timeline` + `beforeSeq`，直到翻过本地位置）验证。前端连接层和 `seqSync` 的单元覆盖见 `sync-bi-web` 的 `connection.test.js`、`store.test.js`（候选，未逐条核对）
 
 ### F5 附件（对应 19、20、21）
 - 方案：2026-12-01 起附件沿用单聊的 S3 直传（《私人助理-附件方案调整》）。**服务端不参与上传**，没有 `fileId`、没有 `/cs/v1/file/url`，`CS_CHAT` 帧上只有 `contentType`；地址、`teaKey`、文件名、大小都在加密的 `BMessage` 里。所以服务端能测的只有：正文存储和转发、类型标记、大小上限、密文。
@@ -257,3 +257,27 @@
 - `test_07`：9 项，含文字、图片、文件、语音往返，超限拒绝 × 3，版本门控，零补齐 40001。
 
 同日 dev 日志（最近 24 小时）：有 14 次 `rejected bad cipher`，全部是 crypto-srv `member padding: bad pad length`，同一个会员账号，客户端仍在零补齐上行，属于客户端侧问题。
+
+### 5.10 2026-12-08 F4：BI 工作台 WS 断线重连后按 seq 补齐（dev）
+
+新增文件：
+
+- `cs_test/bi_ws.py`：工作台 WS 客户端（JSON 帧，`login` → `login.ack`，见 `sync-bi-web/.../connection/protocol.js`）。
+- `cs_test/tests/test_09_bi_reconnect.py::test_reconnect_gap_fill`。
+
+用例步骤：
+
+1. 会员发一条，确认接待在本客服名下。
+2. 工作台 WS 登录成功后断开，记下本地位置（断开前时间线最新页的最大 seq）。
+3. 断线期间，会员连发两条（b1、b2）。
+4. 工作台 WS 重连登录，收 3 秒推送，只记录、不断言。
+5. 按前端「往更新补齐」复刻：从最新页往前翻 `timeline`（`beforeSeq`、`limit=20`），直到 `fresh.length < page.length` 或翻过本地位置。断言 b1、b2 都在，seq 与发送时一致，明文一致，seq 不重复。
+6. 会员用 b1 的 `clientMsgId` 重发：返回原 seq，补齐结果不增加。
+
+结果：1 项通过（约 8 秒）。重连后收到的 `message.new` 为 0 条，和 `agent_ws.go` 的"不重放"一致。所以断线期间的消息只能靠 HTTP 补齐，前端 `resumed` 后的补齐逻辑是必需的。
+
+未覆盖：
+
+- 断线期间有多个会话、多个会员时的补齐（需要多个会员账号）。
+- 断线期间有附件消息的补齐（附件的明文 BMessage 在补齐结果里原样返回，逻辑同文字，未单独验证）。
+- 真实网络中断（网关侧 75 秒无心跳断开）：用例是主动关闭 WS 模拟断线，没有等服务端超时。
