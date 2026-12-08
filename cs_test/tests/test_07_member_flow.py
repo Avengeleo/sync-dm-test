@@ -364,3 +364,50 @@ def test_member_bad_cipher_rejected_as_40001(member):
     finally:
         ws.close()
 
+
+def test_attachment_tea_key_tail_zero_round_trip(member, agent):
+    """回归：语音附件的 teaKey 末字节为 0x00（且是 BMessage 最后一个字段），
+    零填充上行后 crypto-srv 按 protobuf 字段边界去填充，坐席端应完整拿到 16 字节 teaKey，末字节仍为 0x00。
+    """
+    uid = member["uid"]
+    tail_zero_key = b"\x11" * 15 + b"\x00"
+    ws = _connect(member)
+    sid = None
+    try:
+        up, _ = sample_attachment("voice")
+        up["teaKey"] = tail_zero_key
+        up.pop("fileEncryptType", None)  # 模拟 fileEncryptType=0 不写出，使 teaKey 落在最后一个字段
+        sent = ws.send_attachment("voice", up)
+        assert sent["errcode"] == NON_ERR, f"voice(tail-zero teaKey) CS_CHAT_ACK errcode={sent['errcode']}"
+        assert sent["seq"] > 0
+        sid = _find_session(agent, uid)["sessionId"]
+
+        msgs = _ok(agent.timeline(uid, limit=30), "时间线")["msgs"]
+        mine = [m for m in msgs if m["clientMsgId"] == sent["client_msg_id"]]
+        assert len(mine) == 1
+        got = decode("BMessage", base64.b64decode(mine[0]["body"]))
+        assert got["teaKey"] == tail_zero_key, f"上行 teaKey 被截断或篡改：{got['teaKey'].hex()}"
+
+        # 客服也回复一条 teaKey 末字节为 0x00 的语音附件，会员能正常收到 0x7004
+        down, _ = sample_attachment("voice")
+        down["teaKey"] = b"\x22" * 15 + b"\x00"
+        down.pop("fileEncryptType", None)
+        r = _ok(agent.reply(sid, bi_reply_body_of(down), "cs-selftest-" + uuid.uuid4().hex,
+                            msg_type=CS_MSG_TYPE_OF["voice"]), "客服回复 tail-zero voice")
+        reply_seq = r["sent"]["seq"]
+        d = ws.recv_deliver(match=lambda x: x["seq"] == reply_seq)
+        assert d["chat"]["encrypt"] == 1 and d["chat"]["sContent"]
+        ws.deliver_ack(d)
+        ws.read(reply_seq)
+
+        msgs = _ok(agent.timeline(uid, limit=30), "时间线")["msgs"]
+        rep = [x for x in msgs if x["seq"] == reply_seq]
+        assert len(rep) == 1
+        got_down = decode("BMessage", base64.b64decode(rep[0]["body"]))
+        assert got_down["teaKey"] == down["teaKey"], f"下行入库 teaKey 异常：{got_down['teaKey'].hex()}"
+    finally:
+        if sid:
+            _end_quietly(agent, sid)
+        ws.close()
+
+
