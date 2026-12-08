@@ -22,6 +22,7 @@ import uuid
 import pytest
 
 from cs_test.client import CS_OK
+from cs_test.flow_helpers import TAG, agent, connect, end_quietly, find_session, member, send  # noqa: F401 (fixtures)
 
 pytestmark = [pytest.mark.cs, pytest.mark.cs_write]
 
@@ -107,6 +108,26 @@ def test_nickname_roundtrip_then_restore(super_client, self_agent_id, allow_writ
 
 
 # ── 解绑：只验证拒绝，不真的解绑 ──
+
+def test_unbind_blocked_while_serving_40902(super_client, bi_client, self_agent_id, member, agent, allow_write):
+    """有进行中会话时解绑返回 40902。先让会员发一条，确认接待在本客服名下，再尝试解绑。"""
+    uid = member["uid"]
+    ws = connect(member)
+    sid = None
+    try:
+        send(ws, f"{TAG} f6-unbind-guard")
+        sid = find_session(agent, uid)["sessionId"]
+        row = _agent_row(super_client, self_agent_id)
+        assert row["activeCount"] > 0, f"接待在本客服名下，进行中条数应 > 0：{row!r}"
+        r = super_client.delete(f"{super_client.prefix}/config/agents/{self_agent_id}")
+        assert r.code == CODE_AGENT_HAS_SESSIONS, f"有进行中会话时解绑应返回 40902，实际 {r!r}"
+        still = _agent_row(super_client, self_agent_id)
+        assert still["bound"] is True, "被拒绝的解绑不该改变绑定状态"
+    finally:
+        ws.close()
+        if sid:
+            end_quietly(bi_client, sid)
+
 
 def test_unbind_guard_without_unbinding(super_client, self_agent_id, allow_write):
     row = _agent_row(super_client, self_agent_id)
