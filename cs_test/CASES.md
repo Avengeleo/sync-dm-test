@@ -90,17 +90,42 @@
 
 仓库路径缺省取 sync-dm-test 的同级目录，可用 `CS_IM_REPO`、`CS_BI_WEB_REPO`、`CS_BI_API_REPO` 覆盖。
 
-## 4. 已知缺口
+## 4. 已知缺口（2026-12-08 按各仓库 develop 核对）
+
+### 4.1 功能没做完，相关验收现在过不了
+
+- **BI 附件收发（F-4、F-5）。** 客服只能发文字，选图片、文件、语音时提示「附件发送暂未开通」（`CsConsole/service/httpService.js` 的 `send`）。收到的附件只显示内嵌缩略图：原图不下载解密，文件不能下载，语音不能播放。上传通道也没定：bi-api 只有服务端表单上传 `/upload/file`，传到 BI 自己的桶，上限约 10MB，没有 STS 临时凭证，和开发指南 6.4、第 14 节写的「复用 BI 已有 S3 凭证」不一致。受影响的验收：4、5、19、21、31，以及 F5。
+- **「最近操作」没有查询接口（B-10）。** assistant-srv 会写操作日志：分配、结束（含超时）、改文案、上下线、绑定和解绑都有写入。但没有查询 RPC，assistant-gateway 没有对应路由，bi-web 也没接（`csCenter/source/index.js` 里有注释说明）。F6 的最后一步现在无法验收。
+- **用户详情的「客服会话」条数（B-11）。** bi-web 读 `csSessionCount`，读不到显示「-」。bi-api 的用户详情没有这个字段，assistant-srv 也没有按用户计数的接口。验收 18 只能核对跳转，条数无法验收。
+- **会话记录不能按昵称筛选。** B-9 的筛选项写的是「用户」，现在只能填用户 ID 或金刚号（金刚号先换成 ID），不能按昵称。要不要支持昵称以原型为准，验收 17 前确认。
+- **客服昵称上限不一致。** 服务端 32 字（`assistant-srv/biz/config.go` 的 `maxNicknameRunes`），需求和 bi-web 是 20 字。验收 22 的超长校验按哪个为准要先统一；5.1 里 33 字被拒是按服务端 32 字测的。
+
+### 4.2 上线前要处理
+
+- **欢迎语、结束语没有默认文案。** 后台没配时服务端不写（`assistant-srv/biz/send.go` 的 `welcomeDoc`、`end.go` 的 `endPrompt`），会员收不到，也不报错。stg、生产上线前要先在 BI 配好简中欢迎语和结束语，见 5.6 问题 1。
+- **cs_test 的 `msgType` 还是 12。** james 的 `ad3f047`（12-05）把下行 `MESChat.msgType` 固定为 1001，已由 `6e5809b` 合入 dm-im develop。cs_test 的 `CS_CHAT_MSG_TYPE`（`member_codec.py`）还是 12，`member_ws.py` 的上行 `CsChat` 也用这个值，`test_06` 的参考字节按 12 编码。dev 部署了含 `6e5809b` 的 develop 后要一起改成 1001。`test_07` 不校验下行的 `msgType`，不会因此失败。
+
+### 4.3 还没有自动化或还没跑过
 
 - 会员侧黑盒（`test_03`、`test_05`、`test_07`）要连测试环境的 http-gateway 和 im-gateway，本地没有 identify 服务，只能在测试环境跑。会员配置可直接复用 im_test 的 `IM_WS_URL`、`IM_HTTP_BASE_URL`、`IM_TOKEN`、`IM_USER_ID`。
-- `test_07` 只覆盖文字；图片、文件、语音要走 S3 直传，待补。
-- 超时的黑盒需要在测试环境调短 `cs.session.timeout`，没做；逻辑由单元覆盖。
-- bi-api 反代已合入 develop（`bf83eda1`），dev 已部署，`/admin/cs/*` 不再返回 404。`test_02` 的只读用例 2026-12-07 用更新后的 `BI_TOKEN` 跑通（写用例未开 `CS_ALLOW_WRITE`，未跑）。
-- 会员 `IM_TOKEN` / `IM_USER_ID`（dev 测试会员）2026-12-07 已更新，`test_05`、`test_07` 已在 dev 跑通（见第 5.6 节）。
-- 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
-- **「最近操作」没有查询接口（B-10）。** assistant-srv 会写操作日志：分配、结束（含超时）、改文案、上下线、绑定和解绑都有写入。但没有查询 RPC，assistant-gateway 没有对应路由，bi-web 也没接（`csCenter/source/index.js` 里有注释说明）。F6 的最后一步现在无法验收。
-- **欢迎语、结束语没有默认文案。** 后台没配时服务端不写（`assistant-srv/biz/send.go` 的 `welcomeDoc`、`end.go` 的 `endPrompt`），会员收不到，也不报错。stg、生产上线前要先在 BI 配好简中欢迎语和结束语，见 5.6 问题 1。
-- **下行 `msgType` 要改成 1001。** james 的 `ad3f047` 把下行 `MESChat.msgType` 从 12 改成了 1001，这个提交在 `feature/personal_assistant` 上，还没合 develop。cs_test 的 `CS_CHAT_MSG_TYPE`（`member_codec.py`）还是 12，`test_06` 的参考字节也按 12 编码。dev 重新部署后要一起改。`test_07` 不校验下行的 `msgType`，不会因此失败。
+- `test_07` 只覆盖文字；图片、文件、语音要走 S3 直传，且要等 BI 附件做完（4.1）才能测完整往返。
+- 超时的黑盒（F3）需要在测试环境调短 `cs.session.timeout`，没做；逻辑由单元覆盖。
+- 断线重连补齐（F4）、附件鉴权（F5）、解绑报错（40902、40903）、两个会员同时分配给不同客服，都还没有黑盒。
+- **客服已读回执（12-08 新增）没有断言。** james 的 `c4924d7` 新增下行 0x7009，summary 返回 `peerReadSeq`；`d257921` 起客服正开着会话时服务端不再自动推进已读，改由 BI 显式上报。bi-web 已在这种情况下补报已读（`store/modules/csConsole.js` 收到消息时调 `clearUnread`）。`test_07` 有客服已读上报，但没断言会员收到 0x7009、summary 的 `peerReadSeq` 前移。
+- 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。`test_02` 的状态幂等写、`test_05` 的 mute 幂等写还没在 dev 跑过。
+
+### 4.4 待产品确认，确认后再定用例预期
+
+- **有进行中会话时点离线。** 需求写的是「被拒」，原型还有「挂起」；代码做的是「申请离线」：不再接新，进行中的结束后自动离线。F2 和单元按代码写。
+- **自动结束时长。** 原型里可以在后台设置，包括「永不结束」；现在只能改配置文件 `cs.session.timeout`，没有接口。
+- **视频。** 服务端接受会员发视频，BI 不认这个类型，显示成未知消息。
+- **语音格式。** BI 浏览器录音是 webm/opus，单聊语音是 Speex，和 App 播放能否互通要定。
+
+### 4.5 已解决（保留备查）
+
+- bi-api 反代已合入 develop（`bf83eda1`），dev 已部署，`/admin/cs/*` 不再返回 404。`test_02` 的只读用例 2026-12-07 已跑通。
+- 会员 `IM_TOKEN`、`IM_USER_ID`（dev 测试会员）2026-12-07 已更新，`test_05`、`test_07` 已在 dev 跑通（见 5.6）。
+- 工作台显示会员昵称和金刚号（B-6）：2026-12-08 已合入 bi-web develop（`1faa6e7d`）。dev 重新部署后要核对列表、右侧信息栏和搜索；如果只显示用户 ID，先查客服账号调 `/admin/user/list` 有没有权限。
 
 ## 5. dev 环境自测记录（2026-12-05、12-07）
 
