@@ -94,9 +94,10 @@ class CsWsClient(ImWsClient):
         return self.send_bmessage(CS_MSG_TYPE_OF[kind], encode("BMessage", bmessage), client_msg_id,
                                   client_version, ack_timeout)
 
-    def send_bmessage(self, content_type, plain, client_msg_id=None, client_version="", ack_timeout=None):
+    def send_bmessage(self, content_type, plain, client_msg_id=None, client_version="", ack_timeout=None, s_content=None):
         """CS_CHAT 发一条已经序列化好的明文 BMessage（这里加密），等 CS_CHAT_ACK。
-        content_type 是 CsMsgType（1 文字、2 图片、3 文件、4 语音）。"""
+        content_type 是 CsMsgType（1 文字、2 图片、3 文件、4 语音）。
+        s_content 非空时直接作为 MESChat.sContent（用于负向测试，如坏 padding）。"""
         if not self.key:
             raise ValueError("先用 /cs/v1/key 的返回设置 key")
         client_msg_id = client_msg_id or "cs-selftest-" + uuid.uuid4().hex
@@ -107,7 +108,7 @@ class CsWsClient(ImWsClient):
                 "sMsgId": client_msg_id,
                 "msgType": CS_CHAT_MSG_TYPE,
                 "encrypt": 1,
-                "sContent": member_cipher(plain, self.key["assistantPublicKey"]),
+                "sContent": s_content if s_content is not None else member_cipher(plain, self.key["assistantPublicKey"]),
                 "encryptVersion": self.key["assistantKeyVer"],
             },
             "contentType": content_type,

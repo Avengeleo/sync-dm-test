@@ -50,7 +50,7 @@
   5. 会员已读上报 → readSeq 前移（`test_07`）
   6. 客服结束接待 → 会员收到结束语（后台配了才写，dev 上 12-07 已配）；会员再发消息 → 新建接待（`test_07`）
 - 预期：同一时间只有一条未结束接待；历史按 seq 连续
-- 状态：dev 已跑通（`test_07`，`CS_ALLOW_WRITE=1`，客服在线且未满，2026-12-07）。文字和图片、文件、语音的往返都已覆盖（附件见 F5）
+- 状态：dev 已跑通（`test_07`，`CS_ALLOW_WRITE=1`，客服在线且未满，2026-12-07）。文字和图片、文件、语音的往返都已覆盖（附件见 F5）。会员发零补齐密文被拒（`CS_CHAT_ACK` 40001、不落库）于 2026-12-08 在 dev 跑通（5.9）
 
 ### F2 客服上下线与补分配（对应 7～11）
 - 步骤：客服 A 上线 → 待接入有人则分配 → 名下有进行中时点离线为「申请离线」，会话不转移、不再接新 → 全部结束后自动离线 → 上限调高时在线客服补分配
@@ -241,3 +241,19 @@
 - 下行发送给不同客户端平台（H5、App）的密文差异。
 - 语音格式（拟改 MP3，待各端确认）：测试里 `extension` 取 `mp3` 只是占位，服务端不校验。
 - `fileEncryptType` 的数值（单聊现行取值）：测试取 1，服务端原样透传。
+
+### 5.9 2026-12-08 坏密文 40001 与 dev 全量回归
+
+背景：会员上行零补齐（非 PKCS#7）时，之前 assistant-srv 统一返回 50301（可重试），客户端反复重试。`9c2d5463`（已合 develop `55a65f0e`）改为 crypto-srv 返回码 2、assistant-srv 返回 40001。
+
+新增用例：
+
+- `test_07_member_flow.py::test_member_zero_padded_cipher_rejected_as_40001`：会员发零补齐密文，断言 `CS_CHAT_ACK` errcode 为 40001（不是 50301）、`seq == 0`。`member_ws.send_bmessage` 增加 `s_content` 参数用于负向测试。
+
+结果（dev，`CS_ALLOW_WRITE=1`，`pytest cs_test/tests/test_02_bi_workbench.py test_05_member_live.py test_07_member_flow.py`）：22 项全部通过，约 48 秒。
+
+- `test_02`：6 项，含 `test_status_idempotent_write`。
+- `test_05`：7 项，含 `test_mute_idempotent_write`。
+- `test_07`：9 项，含文字、图片、文件、语音往返，超限拒绝 × 3，版本门控，零补齐 40001。
+
+同日 dev 日志（最近 24 小时）：有 14 次 `rejected bad cipher`，全部是 crypto-srv `member padding: bad pad length`，同一个会员账号，客户端仍在零补齐上行，属于客户端侧问题。
