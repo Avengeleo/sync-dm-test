@@ -350,32 +350,16 @@ def test_member_oversized_attachment_rejected(member, kind):
         ws.close()
 
 
-def test_member_zero_padded_cipher_rejected_as_40001(member):
-    """会员发零补齐（非 PKCS#7）的密文：crypto-srv 拒为 bad input，assistant-srv 返回 40001 而非可重试的 50301，且不落库。"""
-    import os
-    from cs_test.member_codec import CS_MSG_TYPE, encode
-    from cs_test.member_crypto import (
-        TEA_BLOCK,
-        TEA_KEY_LEN,
-        load_rsa_public_key,
-        rsa_encrypt_pkcs1v15,
-        tea_encrypt,
-        text_bmessage,
-    )
+def test_member_bad_cipher_rejected_as_40001(member):
+    """会员发损坏的密文（非合法 BContent）：crypto-srv 拒为 bad input，assistant-srv 返回 40001 而非可重试的 50301，且不落库。"""
+    from cs_test.member_codec import CS_MSG_TYPE
+    from cs_test.member_crypto import text_bmessage
 
     ws = _connect(member)
     try:
-        plain = text_bmessage("[cs-selftest] zero-pad-reject")
-        rem = len(plain) % TEA_BLOCK
-        zero_padded = plain + (b"\x00" * (TEA_BLOCK - rem) if rem else b"\x00" * TEA_BLOCK)
-        tea_key = os.urandom(TEA_KEY_LEN)
-        n, e = load_rsa_public_key(ws.key["assistantPublicKey"])
-        bad_content = encode("BContent", {
-            "secretKey": rsa_encrypt_pkcs1v15(tea_key, n, e),
-            "cipherData": tea_encrypt(zero_padded, tea_key),
-        })
-        sent = ws.send_bmessage(CS_MSG_TYPE["CS_TEXT_MSG"], plain, s_content=bad_content)
-        assert sent["errcode"] == 40001, f"零补齐密文应返回 40001，实际 errcode={sent['errcode']}"
+        plain = text_bmessage("[cs-selftest] bad-cipher-reject")
+        sent = ws.send_bmessage(CS_MSG_TYPE["CS_TEXT_MSG"], plain, s_content=b"not-a-valid-bcontent")
+        assert sent["errcode"] == 40001, f"损坏密文应返回 40001，实际 errcode={sent['errcode']}"
         assert sent["seq"] == 0, f"被拒绝的消息不该有 seq：{sent!r}"
     finally:
         ws.close()

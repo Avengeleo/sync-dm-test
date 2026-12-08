@@ -26,6 +26,8 @@ from cs_test.member_crypto import (
     tea_encrypt,
     pkcs7_pad,
     pkcs7_unpad,
+    zero_pad,
+    zero_unpad,
     text_bmessage,
 )
 from cs_test.member_ws import (
@@ -196,7 +198,7 @@ def test_member_cipher_decrypts_like_crypto_srv(text):
     tea_key = _rsa_decrypt_pkcs1v15(bc["secretKey"])
     assert len(tea_key) == 16
     assert len(bc["cipherData"]) % 8 == 0, "补齐后必须整块，否则末尾会明文直出"
-    plain = pkcs7_unpad(tea_decrypt(bc["cipherData"], tea_key))
+    plain = zero_unpad(tea_decrypt(bc["cipherData"], tea_key))
     msg = decode("BMessage", plain)
     assert msg["contentType"] == 1 and msg["content"] == text
 
@@ -264,7 +266,7 @@ def test_ws_send_text_frame_and_buffering():
     assert (chat["sToId"], chat["sFromId"], chat["sMsgId"]) == (10000, 1001, "cid-1")
     assert chat["msgType"] == CS_CHAT_MSG_TYPE and chat["encrypt"] == 1 and chat["encryptVersion"] == "v7"
     bc = decode("BContent", chat["sContent"])
-    plain = pkcs7_unpad(tea_decrypt(bc["cipherData"], _rsa_decrypt_pkcs1v15(bc["secretKey"])))
+    plain = zero_unpad(tea_decrypt(bc["cipherData"], _rsa_decrypt_pkcs1v15(bc["secretKey"])))
     assert decode("BMessage", plain)["content"] == "你好"
 
     got = c.recv_deliver(match=lambda m: m["sysCode"] == CS_SYS_CODE["CS_SYS_WELCOME"])
@@ -284,3 +286,41 @@ def test_ws_read_and_deliver_ack_frames():
     (cmd1, body1), (cmd2, body2) = [frame.parse_frame(x) for x in c.ws.sent]
     assert (cmd1, body1.hex()) == (CS_READ, "082b")
     assert (cmd2, body2.hex()) == (CS_MSG_DELIVER_ACK, "08904e10e9071a036d2d3920fbffaf9aae33")
+
+# ── 会员侧零填充（老 IM TEA 规则）：明文是 BMessage 的 protobuf，去填充按字段边界，teaKey 末字节 0x00 不能被截断 ──
+
+
+def _bmessage_with_tea_key_tail_zero():
+    # contentType=1；field 23（bytes，teaKey，16 字节，末字节 0x00）
+    return b"\x08\x01" + b"\xba\x01\x10" + b"\x11" * 15 + b"\x00"
+
+
+@pytest.mark.parametrize(
+    "plain",
+    [
+        b"\x08\x01",  # 短明文
+        b"\x08\x00",  # varint 值 0 是合法字段值
+        b"\x0a\x03abc\x08\x08",  # 整块长度（无额外补齐）
+        _bmessage_with_tea_key_tail_zero(),  # 末尾 teaKey 末字节为 0x00
+    ],
+)
+def test_zero_pad_roundtrip_keeps_protobuf_tail(plain):
+    padded = zero_pad(plain)
+    assert len(padded) % 8 == 0
+    assert 0 <= len(padded) - len(plain) < 8
+    assert padded[len(plain):] == b"\x00" * (len(padded) - len(plain))
+    assert zero_unpad(padded) == plain
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        b"\x01" * 8,  # 字段号 0
+        b"\x0a\x10abc" + b"\x00" * 3,  # 长度前缀超出实际字节
+        b"\x08\x01" + b"\x00" * 5 + b"\x01",  # 补齐区含非零字节
+        b"\x00" * 8,  # 整块全零，补齐超过 7 字节（无正文）
+    ],
+)
+def test_zero_unpad_rejects_non_protobuf(bad):
+    with pytest.raises(ValueError):
+        zero_unpad(bad)

@@ -66,6 +66,63 @@ def tea_decrypt(data, key, rounds=TEA_ROUNDS):
     return bytes(out)
 
 
+def zero_pad(data, block=TEA_BLOCK):
+    """老 IM TEA 零填充：末尾补 0x00 到 block 的整数倍（已是整块且非空时不额外补块，同 crypto-srv memberPad）。"""
+    data = bytes(data)
+    rem = len(data) % block
+    if data and rem == 0:
+        return data
+    return data + b"\x00" * (block - rem)
+
+
+def _read_varint(buf, pos):
+    val = 0
+    for i in range(10):
+        if pos + i >= len(buf):
+            raise ValueError("member plain: truncated varint")
+        b = buf[pos + i]
+        val |= (b & 0x7F) << (7 * i)
+        if not b & 0x80:
+            return val, pos + i + 1
+    raise ValueError("member plain: bad varint")
+
+
+def zero_unpad(data, block=TEA_BLOCK):
+    """去会员侧零填充（同 crypto-srv memberUnpad）。明文是 BMessage 的 protobuf 序列化，不能直接剥尾部 0x00
+    （teaKey 末字节可能是 0x00）。按 protobuf 字段边界逐个消费：边界上的 0x00 不是合法字段号，
+    所以遇到它时剩余字节必须全为 0 且不超过 block-1 个，才是填充；否则抛 ValueError。"""
+    data = bytes(data)
+    if not data or len(data) % block:
+        raise ValueError("member padding: bad length")
+    pos = 0
+    while pos < len(data):
+        if data[pos] == 0:
+            rest = data[pos:]
+            if len(rest) >= block:
+                raise ValueError("member padding: too long")
+            if rest.strip(b"\x00"):
+                raise ValueError("member padding: bad pad bytes")
+            return data[:pos]
+        tag, pos = _read_varint(data, pos)
+        num, wt = tag >> 3, tag & 7
+        if num < 1:
+            raise ValueError("member plain: bad tag")
+        if wt == 0:
+            _, pos = _read_varint(data, pos)
+        elif wt == 1:
+            pos += 8
+        elif wt == 2:
+            ln, pos = _read_varint(data, pos)
+            pos += ln
+        elif wt == 5:
+            pos += 4
+        else:
+            raise ValueError("member plain: unsupported wire type")
+        if pos > len(data):
+            raise ValueError("member plain: bad field")
+    return data
+
+
 def pkcs7_pad(data, block=TEA_BLOCK):
     """客户端约定：PKCS#7 补齐到 block 的整数倍，整块时补满一块（同 crypto-srv 的 memberPad）。"""
     n = block - len(data) % block  # 1..block
@@ -163,7 +220,7 @@ def member_cipher(plain, public_pem, tea_key=None, rand=os.urandom):
     n, e = load_rsa_public_key(public_pem)
     return encode("BContent", {
         "secretKey": rsa_encrypt_pkcs1v15(tea_key, n, e, rand),
-        "cipherData": tea_encrypt(pkcs7_pad(plain), tea_key),
+        "cipherData": tea_encrypt(zero_pad(plain), tea_key),
     })
 
 
@@ -258,7 +315,7 @@ def bi_reply_body_of(bmessage):
 
 
 __all__ = [
-    "tea_encrypt", "tea_decrypt", "pkcs7_pad", "pkcs7_unpad", "load_rsa_public_key", "rsa_encrypt_pkcs1v15",
+    "tea_encrypt", "tea_decrypt", "zero_pad", "zero_unpad", "pkcs7_pad", "pkcs7_unpad", "load_rsa_public_key", "rsa_encrypt_pkcs1v15",
     "text_bmessage", "member_cipher", "bi_reply_body",
     "ATTACH_KINDS", "CS_MSG_TYPE_OF", "encrypt_attachment", "decrypt_attachment",
     "attachment_bmessage", "sample_attachment", "bi_reply_body_of",
