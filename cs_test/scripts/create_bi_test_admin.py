@@ -1,8 +1,9 @@
 """在 dev 的 BI 后台创建一个「绑定测试用」管理员账号（没有角色、不登录，只为客服绑定/解绑测试用）。
 
 用法（工作区根 .env 里要有 BI_BASE_URL、BI_TOKEN，BI_TOKEN 为超级管理员的登录 token）：
-    .venv\\Scripts\\python.exe cs_test\\scripts\\create_bi_test_admin.py
+    .venv\\Scripts\\python.exe cs_test\\scripts\\create_bi_test_admin.py <手机号>
 
+手机号必填。dev 服务端返回 code 50023（“手机号和谷歌验证器至少绑定一个”）时，说明服务端还有额外校验，本脚本只会报错、不会写库。
 只打印新账号的 ID 和名称，不打印密码。密码是随机生成的，用完即弃；账号不会被用来登录。
 """
 
@@ -36,11 +37,14 @@ def _post(path, body):
 def main():
     if not BASE or not TOKEN:
         sys.exit("需要 BI_BASE_URL 和 BI_TOKEN（超级管理员 token）")
+    if len(sys.argv) != 2 or not sys.argv[1].strip():
+        sys.exit("用法: create_bi_test_admin.py <手机号>")
+    mobile = sys.argv[1].strip()
     tag = uuid.uuid4().hex[:8]
     name = f"cs-selftest-bind-{tag}"
     body = {
         "name": name,
-        "mobile": f"cs-selftest-{tag}",  # 账号名，非手机号；绑定测试不登录
+        "mobile": mobile,
         "password": secrets.token_urlsafe(16),  # 随机密码，不保存
         "status": 1,
         "role_id": 0,  # 没有任何角色（客服绑定要求账号没有客服角色）
