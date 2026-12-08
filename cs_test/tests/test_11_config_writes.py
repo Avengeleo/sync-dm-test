@@ -129,6 +129,35 @@ def test_unbind_blocked_while_serving_40902(super_client, bi_client, self_agent_
             end_quietly(bi_client, sid)
 
 
+def test_leader_blocks_unbind_40903_then_restore(super_client, self_agent_id, allow_write):
+    """组长不能解绑（40903）。临时把测试客服设为组长，DELETE 被拒后把组长还原。
+    组长 ID 为 0 时无法还原（接口里 0 表示不改），这种情况跳过。"""
+    row = _agent_row(super_client, self_agent_id)
+    if row["activeCount"] > 0:
+        pytest.skip("测试客服有进行中会话，会先返回 40902，40903 另行验证")
+    group = _ok(super_client.get(f"{super_client.prefix}/config/group"), "默认组")["group"]
+    orig_leader = group["leaderAgentId"]
+    if not orig_leader:
+        pytest.skip("默认组还没有组长，无法还原，不做 40903 用例")
+    if orig_leader == self_agent_id:
+        r = super_client.delete(f"{super_client.prefix}/config/agents/{self_agent_id}")
+        assert r.code == CODE_LEADER_NO_UNBIND, f"组长解绑应返回 40903，实际 {r!r}"
+        return
+    try:
+        upd = super_client.put(f"{super_client.prefix}/config/group",
+                               json={"groupName": "", "leaderAgentId": self_agent_id})
+        _ok(upd, "设为组长")
+        r = super_client.delete(f"{super_client.prefix}/config/agents/{self_agent_id}")
+        assert r.code == CODE_LEADER_NO_UNBIND, f"组长解绑应返回 40903，实际 {r!r}"
+        assert _agent_row(super_client, self_agent_id)["bound"] is True, "被拒绝的解绑不该改变绑定状态"
+    finally:
+        restore = super_client.put(f"{super_client.prefix}/config/group",
+                                   json={"groupName": "", "leaderAgentId": orig_leader})
+        assert restore.code == CS_OK, f"组长还原失败，请人工把组长改回 {orig_leader}：{restore!r}"
+        now = _ok(super_client.get(f"{super_client.prefix}/config/group"), "默认组")["group"]
+        assert now["leaderAgentId"] == orig_leader, f"组长应还原为 {orig_leader}，实际 {now['leaderAgentId']}"
+
+
 def test_unbind_guard_without_unbinding(super_client, self_agent_id, allow_write):
     row = _agent_row(super_client, self_agent_id)
     group = _ok(super_client.get(f"{super_client.prefix}/config/group"), "默认组")["group"]
