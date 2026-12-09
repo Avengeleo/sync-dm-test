@@ -468,3 +468,39 @@ def test_agent_read_receipt_0x7009(member, agent):
         for s in opened:
             _end_quietly(agent, s)
         ws.close()
+
+
+# ---------------------------------------------------------------- 有进行中时点离线（2026-12-09）
+
+CS_BUSY_OFFLINE = 40901  # im-common/proto/assistantsrv/errcode.go: CodeAgentBusyOffline
+
+
+def test_offline_rejected_while_serving(member, agent):
+    """需求 v1.9 验收 10：名下还有进行中会话时点离线，被拒绝（40901），状态保持在线，会话不转移。
+
+    服务端还是旧版本时，点离线会进入申请离线（status=2）；这里在收尾时点回在线，
+    不让测试客服停在申请离线、结束会话后自动离线，影响后面的用例。
+    """
+    ws = _connect(member)
+    sid = None
+    try:
+        _send(ws, f"{TAG} 离线被拒 {uuid.uuid4().hex[:8]}")
+        sid = _find_session(agent, member["uid"])["sessionId"]
+
+        r = agent.set_status(0)
+        me = _ok(agent.me(), "客服 me")
+        assert r.code == CS_BUSY_OFFLINE, (
+            f"有进行中时点离线应返回 {CS_BUSY_OFFLINE}，实际 code={r.code} msg={r.msg!r} "
+            f"status={me.get('status')}（得到 0 且 status=2 说明 assistant-srv 还没部署 2026-12-09 的改动）")
+        assert r.msg == "还有进行中会话，结束后才能离线", f"提示文案不对：{r.msg!r}"
+        assert me.get("status") == AGENT_ONLINE, f"被拒后应保持在线：{me!r}"
+        detail = _ok(agent.session_detail(sid), "会话详情")["session"]
+        assert detail.get("endedAt", 0) == 0, f"会话不应被结束：{detail!r}"
+        assert any(s["sessionId"] == sid for s in _ok(agent.serving(), "进行中列表")["sessions"]), \
+            "会话应仍在本客服的进行中"
+    finally:
+        if _ok(agent.me(), "客服 me").get("status") != AGENT_ONLINE:
+            agent.set_status(AGENT_ONLINE)  # 旧版本会进申请离线，点回在线
+        if sid:
+            _end_quietly(agent, sid)
+        ws.close()
