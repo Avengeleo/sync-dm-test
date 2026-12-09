@@ -98,7 +98,8 @@ $env:CS_ALLOW_WRITE="1"          # 可选：幂等写
 | `CS_MEMBER2_TOKEN` / `CS_MEMBER2_USER_ID` | 第二个会员（test_15） | 取 im_test 的 `IM_TOKEN2` / `IM_USER_ID2` |
 | `CS_RUN_TIMEOUT` | 设为 `1` 才跑 test_14（要等满超时时长） | 关闭 |
 | `CS_SESSION_TIMEOUT_SEC` / `CS_TIMEOUT_SCAN_SEC` | 测试环境 assistant-job 的 `session_timeout`、`timeout_scan_interval`（秒，test_14） | `600` / `30` |
-| `CS_METRICS_URL` | assistant-srv 的 `/metrics`（`PROMETHEUS_PORT` 端口），多个实例逗号分隔（test_14/15/16、压测） | 没有则跳过指标核对 |
+| `CS_METRICS_URL` | assistant-srv 的 `/metrics`（`PROMETHEUS_PORT` 端口），多个实例逗号分隔（test_14/15/16、压测）。Pod 在集群外访问不到时，也可以填 Prometheus 的 `/federate?match[]=...` 或 `/api/v1/query?query=...` 地址（见下方运行示例） | 没有则跳过指标核对 |
+| `CS_METRICS_LAG_SEC` | 核对计数增量时最多等几秒（经过 Prometheus 读要等一个抓取周期） | 经过 Prometheus 默认 90，直读 Pod 为 0 |
 | `CS_ALLOW_LOAD` | 设为 `1` 才允许跑压测脚本（还要 `CS_ALLOW_WRITE=1`） | 关闭 |
 | `CS_LOAD_MEMBERS_FILE` | 压测会员列表，每行「userId token」 | 无 |
 
@@ -158,6 +159,11 @@ CS_ALLOW_WRITE=1 .venv/bin/python -m pytest cs_test/tests/test_15_two_members_as
 
 # 监控指标（只读）
 CS_METRICS_URL=http://<assistant-srv>:<PROMETHEUS_PORT>/metrics .venv/bin/python -m pytest cs_test/tests/test_16_metrics.py -v
+# Pod 访问不到时经过 Prometheus 读（二选一；样本会多出 job、pod 等抓取标签，测试会自动去掉）
+CS_METRICS_URL='https://<prometheus>/federate?match[]={job="dev/im-assistant-srv"}' \
+  .venv/bin/python -m pytest cs_test/tests/test_16_metrics.py -v
+CS_METRICS_URL='https://<prometheus>/api/v1/query?query={job="dev/im-assistant-srv",__name__=~"assistant_.*"}' \
+  .venv/bin/python -m pytest cs_test/tests/test_16_metrics.py -v
 
 # 超时自动结束：先把测试环境 assistant-job 的 session_timeout 和 assistant-srv 的 cs.session.timeout 调成一样的短值（例如 1m）
 CS_ALLOW_WRITE=1 CS_RUN_TIMEOUT=1 CS_SESSION_TIMEOUT_SEC=60 CS_TIMEOUT_SCAN_SEC=30 \

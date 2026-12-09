@@ -25,7 +25,7 @@ import pytest
 
 from cs_test.client import GATEWAY_PREFIX, CsBiClient
 from cs_test.flow_helpers import TAG, connect, member, ok, send  # noqa: F401  member 是 fixture
-from cs_test.metrics_scrape import metrics_urls, scrape, total
+from cs_test.metrics_scrape import metrics_urls, scrape, wait_delta
 from cs_test.multi_member import (SESSION_PENDING, SESSION_SERVING, drain_candidates, open_sessions,
                                   second_member, simulate_assign, wait_session)
 from cs_test.settings import env
@@ -128,8 +128,9 @@ def test_two_members_assigned_by_load(cs_mode, bi_client, super_client, member, 
             assert a["activeCount"] <= a["capacity"], f"客服 {a['agentId']} 超过上限：{a['activeCount']}/{a['capacity']}"
         if before is not None:  # 配了 CS_METRICS_URL：两次分配都记了等待时长（按所有实例求和）
             name = "assistant_assign_wait_seconds_count"
-            delta = total(scrape(), name) - total(before, name)
-            assert delta >= 2, f"{name} 只增加了 {delta}，应至少 2。CS_METRICS_URL 要列出 assistant-srv 的全部实例"
+            delta, _ = wait_delta(before, name, 2)  # 经过 Prometheus 时等一个抓取周期
+            assert delta >= 2, (f"{name} 只增加了 {delta}，应至少 2。CS_METRICS_URL 要列出 assistant-srv 的全部实例；"
+                                "经过 Prometheus 读时可调大 CS_METRICS_LAG_SEC")
     finally:
         agents = _agents(super_client)
         for s in created:

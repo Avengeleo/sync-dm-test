@@ -26,7 +26,7 @@ import pytest
 
 from cs_test.flow_helpers import TAG, connect, member, send  # noqa: F401  member 是 fixture
 from cs_test.member_codec import CS_SYS_CODE
-from cs_test.metrics_scrape import metrics_urls, scrape, total
+from cs_test.metrics_scrape import metrics_urls, scrape, wait_delta
 from cs_test.multi_member import (END_TIMEOUT, SESSION_ENDED, SESSION_PENDING, SESSION_SERVING,
                                   open_sessions, records_of, wait_session)
 from cs_test.settings import env
@@ -96,11 +96,10 @@ def test_session_ends_by_timeout(member, bi_client):
 
     # 4. 指标：超时结束计数增加（结束可能发生在任意实例上，按所有实例求和）
     if use_metrics:
-        after = scrape()
         label = {"reason": "timeout", "from": _FROM.get(from_status, "serving")}
-        delta = total(after, "assistant_session_end_total", **label) - total(before, "assistant_session_end_total", **label)
+        delta, _ = wait_delta(before, "assistant_session_end_total", 1, **label)  # 经过 Prometheus 时等一个抓取周期
         assert delta >= 1, (f"assistant_session_end_total{label} 没有增加（{delta}）。"
-                            "CS_METRICS_URL 要列出 assistant-srv 的全部实例")
+                            "CS_METRICS_URL 要列出 assistant-srv 的全部实例；经过 Prometheus 读时可调大 CS_METRICS_LAG_SEC")
 
     # 5. 结束后会员再发，进新接待（验收 13）
     ws = connect(member)

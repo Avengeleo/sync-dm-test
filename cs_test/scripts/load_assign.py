@@ -51,7 +51,7 @@ except ImportError:
 from cs_test.client import BI_PREFIX, GATEWAY_PREFIX, CsBiClient  # noqa: E402
 from cs_test.flow_helpers import TAG  # noqa: E402
 from cs_test.member_ws import NON_ERR, CsWsClient  # noqa: E402
-from cs_test.metrics_scrape import gauge_max, metrics_urls, scrape, total  # noqa: E402
+from cs_test.metrics_scrape import gauge_max, metrics_urls, scrape, total, wait_delta  # noqa: E402
 from cs_test.multi_member import (END_TIMEOUT, SESSION_ENDED, SESSION_PENDING, SESSION_SERVING,  # noqa: E402
                                   drain_candidates, load_member_credentials, member_from, records_of)
 from cs_test.settings import env, first_env  # noqa: E402
@@ -268,7 +268,8 @@ def main():
             warnings.append("bi 模式不能代其他客服结束接待，这批接待会等超时自动结束")
 
     if m0 is not None:
-        m1 = scrape()
+        # 经过 Prometheus 读时等到分配次数追上（最多 CS_METRICS_LAG_SEC），直读 Pod 时只抓一次
+        _, m1 = wait_delta(m0, "assistant_assign_wait_seconds_count", len(assigned))
         summary["metrics"] = {
             "assign_wait_samples_delta": total(m1, "assistant_assign_wait_seconds_count")
             - total(m0, "assistant_assign_wait_seconds_count"),

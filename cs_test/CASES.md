@@ -386,4 +386,21 @@
 | 超时用例默认不跑（`test_14`） | 1 | 测试环境调短超时后设 `CS_RUN_TIMEOUT=1`、`CS_SESSION_TIMEOUT_SEC` |
 | dev 上本来就不跑：`test_01` 的 gateway 内部密钥校验（走 bi 反代）、`test_11` 的 40903（没有组长）、`test_11` 的真解绑（会解绑测试客服） | 3 | 不处理 |
 
-**还没跑的**：`test_15`（换第二个会员的 token 后重跑）、`test_14`、`test_16`、压测脚本 `scripts/load_assign.py`。
+**还没跑的**：`test_15`（换第二个会员的 token 后重跑）、`test_14`、压测脚本 `scripts/load_assign.py`。（`test_16` 已补跑，见下）
+
+**补跑 `test_16`（2026-12-09）**
+
+运维给 dev 的 assistant-srv 设了 `PROMETHEUS_PORT=9090`，dev 只有一个副本，已经被 Prometheus 抓取（`job="dev/im-assistant-srv"`）。
+Pod 地址是集群内网地址，测试机访问不到，所以 `CS_METRICS_URL` 改填 Prometheus 的地址。结果 3 通过、1 失败：
+
+- 通过：三个新指标都在（当时待接入 0、等待时长样本 1、`assistant_session_end_total{reason="timeout",from="serving"}` 为 1）；待接入数和工作台的待接入列表一致。可以确认 dev 已部署 `46312ca`。
+- 失败：`test_session_end_counter_labels` 要求只有 `reason`、`from` 两个标签，经过 Prometheus 读时多了 `job`、`namespace`、`pod`、`instance` 等抓取标签。指标本身没问题，`reason`、`from` 的取值是对的。
+
+已修用例：
+
+- 核对标签时先去掉 Prometheus 的抓取标签（`metrics_scrape.SCRAPE_LABELS`），剩下的业务标签必须正好是 `reason`、`from`，仍能发现带用户、会话 ID 的标签。
+- `CS_METRICS_URL` 也可以填 Prometheus 的 `/federate` 或 `/api/v1/query` 地址。
+- 经过 Prometheus 时数据晚一个抓取周期，`test_14`、`test_15` 和压测脚本核对计数增量时最多等 `CS_METRICS_LAG_SEC`（默认 90 秒）。不改的话，这两个用例经过 Prometheus 跑时会误报「计数没有增加」。
+- 在本地假后端上验证过：直读 `/metrics`、`/federate`、查询 API 三种地址下 `test_14`、`test_15`、`test_16` 都通过，压测脚本经过 `/federate` 也正常；改之前的代码经过 `/federate` 能复现这条标签失败。
+
+待重跑：用同一个 Prometheus 地址再跑一次 `test_16`。

@@ -5,14 +5,15 @@
 - assistant_assign_wait_seconds：等待接入时长（直方图，进程启动就有，样本数从 0 开始）
 - assistant_session_end_total{reason,from}：结束次数，第一次有接待结束后才出现
 
-需要：CS_METRICS_URL（assistant-srv 的 /metrics 地址，PROMETHEUS_PORT 指定的端口；多个实例逗号分隔）。
+需要：CS_METRICS_URL（assistant-srv 的 /metrics 地址，PROMETHEUS_PORT 指定的端口；多个实例逗号分隔。
+Pod 访问不到时可以填 Prometheus 的 federate 或查询 API 地址，见 metrics_scrape.py）。
 待接入数的比对还要客服配置（同 test_02）。等待时长和结束次数的增量分别由 test_15、test_14 在写数据时核对。
 """
 
 import pytest
 
 from cs_test.flow_helpers import ok
-from cs_test.metrics_scrape import gauge_max, has, metrics_urls, scrape
+from cs_test.metrics_scrape import gauge_max, has, metrics_urls, own_labels, scrape
 
 pytestmark = pytest.mark.skipif(not metrics_urls(), reason="未配置 CS_METRICS_URL（assistant-srv 的 /metrics 地址）")
 
@@ -56,12 +57,16 @@ def test_pending_gauge_matches_workbench(bi_client):
 
 
 def test_session_end_counter_labels(scraped):
-    """结束次数只有 reason、from 两个标签，取值在约定范围内（还没有接待结束过时没有样本，跳过）。"""
+    """结束次数只有 reason、from 两个标签（不能带用户、会话 ID），取值在约定范围内（还没有接待结束过时没有样本，跳过）。
+    经过 Prometheus 读时会多出 job、pod 等抓取标签，先去掉再比（2026-12-09 dev 用 Prometheus 地址跑时误报过）。"""
     if not has(scraped, "assistant_session_end_total"):
         pytest.skip("还没有接待结束过，assistant_session_end_total 没有样本")
     for samples in scraped.values():
         for n, labels, _ in samples:
             if n != "assistant_session_end_total":
                 continue
-            assert set(labels) == {"reason", "from"}, f"标签多了或少了：{labels}"
-            assert labels["reason"] in ("agent", "timeout") and labels["from"] in ("serving", "pending"), labels
+            mine = own_labels(labels)
+            assert set(mine) == {"reason", "from"}, (
+                f"去掉抓取标签后业务标签多了或少了：{mine}（原始标签 {labels}）。"
+                "多出的如果是 Prometheus 加的目标标签，补进 metrics_scrape.SCRAPE_LABELS")
+            assert mine["reason"] in ("agent", "timeout") and mine["from"] in ("serving", "pending"), mine
