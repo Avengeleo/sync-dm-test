@@ -304,8 +304,8 @@ AssistantGatewayCfg:
 - im-gateway：`0x7000`～`0x70ff` 路由到 assistant-srv，订阅 `go.micro.topic.imgateway.assistant`。需要确认它所用的 Kafka 账号对这个 topic 有读权限。
 - **develop 只发 WS 网关**（2026-12-04 定）：develop 环境只有 `im-gateway/websocket_main`（Jenkins 的 im-gateway 任务，镜像 `websocket`），没有 TCP 网关，这次只更新它。App、H5 测试包都走 WS（客户端已确认私人助理走 WS 长连接，TCP 已取消）。
 - **stg 两个进程都要发**：stg 有 TCP 网关，上 stg 时 `im-gateway/tcp_main` 和 `websocket_main` 一起更新，TCP 路径在 stg 验证（代码侧已有 im-gateway 单元测试覆盖）。
-- 版本门槛：私人助理下行命令（`0x7002`、`0x7004`、`0x7006`、`0x7008`）有 App 版本门槛（超签和通配渠道 2.31.0，上架渠道 1.5.6，以 `im-common/gate` 的门槛表为准）。门槛写在代码里，随 im-gateway 版本发布。
-- **不要在 BI 的版本门槛配置（`app.im_feature_gate`）里配这 4 个命令**：某个命令只要配了任意一行，代码里该命令按渠道分的门槛就整体不用了（`im-common/gate/gate.go`）。
+- 版本门槛：私人助理下行命令（`0x7002`、`0x7004`、`0x7006`、`0x7008`、`0x7009`；0x7009 于 2026-12-09 补进门槛表）有 App 版本门槛（超签和通配渠道 2.31.0，上架渠道 1.5.6，以 `im-common/gate` 的门槛表为准）。门槛写在代码里，随 im-gateway 版本发布。
+- **不要在 BI 的版本门槛配置（`app.im_feature_gate`）里配这 5 个命令**：某个命令只要配了任意一行，代码里该命令按渠道分的门槛就整体不用了（`im-common/gate/gate.go`）。
 - http-gateway：`/cs/v1/*` 用 Protobuf，登录态沿用现有 `Authorization: <token>:<userId>`。
 
 ### 4.8 bi-web（客服工作台）
