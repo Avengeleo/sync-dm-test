@@ -6,7 +6,8 @@
 
 口径（BI 开发指南 §4.4）：
 - 统计该用户的全部接待，不分状态（进行中、待接入、已结束都算）。
-- 只要求 BI 登录，不要求是客服：看用户详情的多半是运营、风控，非客服不返回 40301。
+- 只要求 BI 登录，不要求是客服：看用户详情的多半是运营、风控，非客服不返回 40301
+  （非客服账号见 conftest 的 non_agent_client）。
 - userId 不是正整数返回 40001；用户不存在或没接待过返回 0。
 
 条数和会话记录按同一 userId、不加其它条件时的 total 走同一个 Mongo 条件（{"userId": ...}），
@@ -17,13 +18,12 @@
 
 import pytest
 
-from cs_test.client import CS_OK, GATEWAY_PREFIX, CsBiClient
-from cs_test.settings import env, member_http
+from cs_test.client import CS_OK
+from cs_test.settings import member_http
 
 pytestmark = [pytest.mark.cs]
 
 CODE_PARAM_INVALID = 40001
-CODE_NOT_AGENT = 40301
 # 不存在的用户：服务端不校验用户是否存在，按 0 返回
 NO_SESSION_USER_ID = 999999999
 NOT_DEPLOYED = "HTTP 404：该环境没有 session_count 路由（assistant-gateway 未部署 B-11，即 sync-dm-im 3e704cd）"
@@ -89,27 +89,6 @@ def test_without_auth_rejected(anon_client):
     assert env_.code != CS_OK, f"未登录应被拒绝，实际拿到成功响应: {env_!r}"
 
 
-def test_non_agent_can_query(cs_mode, bi_client):
-    """非客服账号也能查（看用户详情的不一定是客服）。
-
-    gateway 模式：换一个没绑定的 BI 账号 ID（CS_NON_AGENT_ADMIN_ID，缺省 999999999），先确认它的 me 是 40301，
-    再查条数应成功。bi 模式需要一个非客服账号的 BI_TOKEN（CS_NON_AGENT_BI_TOKEN），没配就跳过。
-    """
-    if cs_mode == "gateway":
-        internal = env("CS_INTERNAL_TOKEN")
-        if not internal:
-            pytest.skip("gateway 模式需要 CS_INTERNAL_TOKEN")
-        client = CsBiClient(
-            env("CS_GATEWAY_BASE_URL"),
-            prefix=GATEWAY_PREFIX,
-            headers={"X-Cs-Internal-Token": internal, "X-Cs-Admin-Id": env("CS_NON_AGENT_ADMIN_ID") or "999999999"},
-        )
-    else:
-        token = env("CS_NON_AGENT_BI_TOKEN")
-        if not token:
-            pytest.skip("bi 模式需要非客服账号的 BI 登录 token（CS_NON_AGENT_BI_TOKEN）")
-        client = CsBiClient(bi_client.base_url, prefix=bi_client.prefix, headers={"X-Chat-admin": token})
-    me = client.me()
-    if me.code != CODE_NOT_AGENT:
-        pytest.skip(f"这个账号是客服（me 返回 {me.code}），换一个没绑定的账号再跑")
-    _ok_count(_count(client, NO_SESSION_USER_ID), "非客服账号查会话条数")
+def test_non_agent_can_query(non_agent_client):
+    """非客服账号也能查（看用户详情的不一定是客服）。账号由 conftest 的 non_agent_client 提供，已确认 me 为 40301。"""
+    _ok_count(_count(non_agent_client, NO_SESSION_USER_ID), "非客服账号查会话条数")

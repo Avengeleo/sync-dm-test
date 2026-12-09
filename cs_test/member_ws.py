@@ -165,3 +165,11 @@ _DECODE_AS = {
     CS_READ_ACK: "CsReadAck",
     CS_UNREAD_DELIVER: "CsUnreadDeliver",
 }
+
+
+# ── 2026-12-09 补：客服已读回执（sync-dm-im c4924d7）──
+# 服务端 → 会员，帧体 CsPeerReadDeliver。只有客服 AgentRead 让会员维度的已读位置实际前移时才推；
+# 和其它下行一样受版本门控（im-common/gate 的 CmdCsPeerReadDeliver），H5 不门控。
+CS_PEER_READ_DELIVER = 0x7009
+_DECODE_AS[CS_PEER_READ_DELIVER] = "CsPeerReadDeliver"
+__all__.append("CS_PEER_READ_DELIVER")

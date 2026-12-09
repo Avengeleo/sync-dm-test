@@ -120,3 +120,32 @@ def member_base_url():
 def allow_write():
     if env("CS_ALLOW_WRITE") != "1":
         pytest.skip("写操作默认关闭，设置 CS_ALLOW_WRITE=1 后再跑")
+
+
+# ── 2026-12-09 补：非客服账号（test_12 用户详情条数、test_13 附件凭证共用）──
+
+@pytest.fixture(scope="session")
+def non_agent_client(cs_mode, bi_client):
+    """已登录 BI 但没绑定客服的账号，先确认它的 me 返回 40301。
+
+    gateway 模式：用没绑定的 BI 账号 ID（CS_NON_AGENT_ADMIN_ID，缺省 999999999）直接构造。
+    bi 模式：需要一个非客服账号的 BI 登录 token（CS_NON_AGENT_BI_TOKEN），没配就跳过。
+    """
+    if cs_mode == "gateway":
+        internal = env("CS_INTERNAL_TOKEN")
+        if not internal:
+            pytest.skip("gateway 模式需要 CS_INTERNAL_TOKEN")
+        client = CsBiClient(
+            env("CS_GATEWAY_BASE_URL"),
+            prefix=GATEWAY_PREFIX,
+            headers={"X-Cs-Internal-Token": internal, "X-Cs-Admin-Id": env("CS_NON_AGENT_ADMIN_ID") or "999999999"},
+        )
+    else:
+        token = env("CS_NON_AGENT_BI_TOKEN")
+        if not token:
+            pytest.skip("bi 模式需要非客服账号的 BI 登录 token（CS_NON_AGENT_BI_TOKEN）")
+        client = CsBiClient(bi_client.base_url, prefix=bi_client.prefix, headers={"X-Chat-admin": token})
+    me = client.me()
+    if me.code != 40301:
+        pytest.skip(f"这个账号不是「非客服」（me 返回 code={me.code}），换一个没绑定的账号再跑")
+    return client

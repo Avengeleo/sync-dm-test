@@ -13,8 +13,8 @@ cs_test/
 ├── client.py               # CsBiClient（客服 BI 接口，含回复、已读、结束）、CsMemberClient（会员 /cs/v1，protobuf）
 ├── member_codec.py         # 会员侧 protobuf 手写编解码（/cs/v1 消息 + 长连接帧体 + BContent、BMessage）
 ├── member_crypto.py        # 会员上行密文：TEA + RSA PKCS#1 v1.5（纯 Python，已和 crypto-srv 交叉验证）
-├── member_ws.py            # CsWsClient：在 im_test 的 ImWsClient 上加 0x7001～0x7008
-├── conftest.py             # fixtures：bi_client、super_client、anon_client、wrong_secret_client、member_base_url、allow_write
+├── member_ws.py            # CsWsClient：在 im_test 的 ImWsClient 上加 0x7001～0x7009（0x7009 客服已读回执，2026-12-09 补）
+├── conftest.py             # fixtures：bi_client、super_client、anon_client、wrong_secret_client、member_base_url、allow_write、non_agent_client
 ├── scripts/
 │   └── start_local_stack.ps1   # 本地拉起 etcd、kafka、assistant-srv、assistant-gateway（幂等）
 └── tests/
@@ -29,7 +29,8 @@ cs_test/
     ├── test_09_bi_reconnect.py   # 工作台 WS 断线重连后按 seq 补齐（测试环境，需 CS_ALLOW_WRITE=1）
     ├── test_10_unit_repos.py     # 调用 go test / node --test（单元，需 CS_RUN_UNIT=1）
     ├── test_11_config_writes.py  # 客服配置写操作：昵称（含 20 字边界）、解绑守卫、文案、会员侧名称图标，写后还原（需 CS_ALLOW_WRITE=1）
-    └── test_12_user_session_count.py  # 用户详情「客服会话」条数（B-11），和会话记录 total 交叉核对（黑盒，只读）
+    ├── test_12_user_session_count.py  # 用户详情「客服会话」条数（B-11），和会话记录 total 交叉核对（黑盒，只读）
+    └── test_13_bi_upload_credentials.py  # BI 客服取附件直传凭证（B-12，方案 A）：40001、40301、字段和 no-store，不打印密钥（黑盒，只读）
 ```
 
 ## 成功码

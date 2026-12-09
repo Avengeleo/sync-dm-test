@@ -126,3 +126,27 @@ def test_truncated_body_raises():
     # 字段 5（lastMsg，长度分隔）声明长度 16，实际只有 1 字节
     with pytest.raises(ValueError):
         decode("CsSummaryResp", bytes.fromhex("2A10" + "0A"))
+
+
+# ── 2026-12-09 补：客服已读回执（sync-dm-im c4924d7）──
+# 参考字节由本机 protoc 33.2 对 sync-dm-im/im-common/proto 下的 .proto 执行 --encode 得到：
+#   protoc -I app -I assistantsrv --encode=go.micro.srv.im.app.CsPeerReadDeliver app/im.cs.proto
+#   protoc -I assistantsrv --encode=go.micro.srv.im.assistantsrv.CsSummaryResp assistantsrv/assistant_client.proto
+PEER_READ_VECTORS = [
+    ("CsPeerReadDeliver", {"readSeq": 300}, "08ac02"),
+    ("CsSummaryResp", {"mute": True, "peerReadSeq": 5}, "48015005"),
+    ("CsSummaryResp", {"peerReadSeq": 1234567890123}, "50cb89ec8ff723"),
+]
+
+
+@pytest.mark.parametrize("msg,values,hexbytes", PEER_READ_VECTORS)
+def test_peer_read_fields_match_protoc(msg, values, hexbytes):
+    assert encode(msg, values).hex() == hexbytes
+    decoded = decode(msg, bytes.fromhex(hexbytes))
+    for k, v in values.items():
+        assert decoded[k] == v, f"{msg}.{k}: {decoded[k]!r} != {v!r}"
+
+
+def test_summary_without_peer_read_seq_is_zero():
+    """没部署 c4924d7 的服务端不带第 10 个字段，解出来是 0（test_07 据此提示未部署）。"""
+    assert decode("CsSummaryResp", bytes.fromhex("4801"))["peerReadSeq"] == 0

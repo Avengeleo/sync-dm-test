@@ -411,3 +411,60 @@ def test_attachment_tea_key_tail_zero_round_trip(member, agent):
         ws.close()
 
 
+
+
+# ── 2026-12-09 补：客服已读回执（sync-dm-im c4924d7、d257921）──
+
+def _peer_read_seq(member):
+    status, s = member["http"].summary()
+    assert status == 200 and s is not None and s["code"] == 0, \
+        f"/cs/v1/summary 失败: HTTP {status} code={s['code'] if s else None}"
+    return s["peerReadSeq"]
+
+
+def test_agent_read_receipt_0x7009(member, agent):
+    """客服显式上报已读 → 会员收到 0x7009（readSeq 覆盖到会员这条消息），summary 的 peerReadSeq 同步前移；
+    再报一次同样的位置不前移，也不再推 0x7009。
+
+    口径：peerReadSeq 是会员维度的，跨接待只增不减（$max），只有客服的 AgentRead 会推进它。d257921 起
+    客服打开会话不再自动推进，由 BI 显式上报。dev 没部署 c4924d7 时 summary 没有这个字段（解出 0），
+    也收不到 0x7009，用例失败并给出提示。
+    跑的时候别在 BI 工作台打开这位会员的会话：bi-web 收到消息会自动补报已读，0x7009 可能提前到。
+    """
+    from cs_test.member_ws import CS_PEER_READ_DELIVER
+
+    uid = member["uid"]
+    ws = _connect(member)
+    opened = []
+    try:
+        before = _peer_read_seq(member)
+        sent = _send(ws, f"{TAG} 已读回执 {uuid.uuid4().hex[:8]}")
+        assert sent["seq"] > before, f"新消息 seq 应大于原来的 peerReadSeq：{sent['seq']} <= {before}"
+        sess = _find_session(agent, uid)
+        sid = sess["sessionId"]
+        opened.append(sid)
+
+        # 1. 客服上报已读到这条消息，会员收到 0x7009
+        rd = _ok(agent.read_session(sid, sent["seq"]), "客服已读")
+        assert rd["readSeq"] >= sent["seq"]
+        try:
+            body = ws.recv_cs(CS_PEER_READ_DELIVER, match=lambda x: x["readSeq"] >= sent["seq"])
+        except TimeoutError:
+            pytest.fail(f"客服已读后 {_timeout()}s 内没收到 0x7009：dev 是否已部署含 sync-dm-im c4924d7 的 "
+                        f"assistant-srv 和 im-gateway（im-gateway 的下行白名单要有 0x7009）")
+        peer = decode("CsPeerReadDeliver", body)
+        assert peer["readSeq"] >= sent["seq"]
+
+        # 2. summary 的 peerReadSeq 同步前移
+        after = _peer_read_seq(member)
+        assert after >= peer["readSeq"], \
+            f"summary 的 peerReadSeq 应前移到 ≥ {peer['readSeq']}：{before} → {after}（未部署 c4924d7 时为 0）"
+
+        # 3. 再报同一位置：不前移，不再推
+        _ok(agent.read_session(sid, sent["seq"]), "客服重复已读")
+        assert ws.expect_no_cs(CS_PEER_READ_DELIVER, timeout=3), "已读位置没变时不该再推 0x7009"
+        assert _peer_read_seq(member) == after, "重复上报同一位置后 peerReadSeq 不该变"
+    finally:
+        for s in opened:
+            _end_quietly(agent, s)
+        ws.close()

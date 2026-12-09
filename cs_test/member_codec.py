@@ -391,3 +391,10 @@ def _skip(buf, pos, wire):
 __all__ = ["encode", "decode", "SCHEMA", "CS_DIRECTION", "CS_SENDER_TYPE", "CS_MSG_TYPE",
            "CS_CHAT_MSG_TYPE", "CS_SYS_CODE", "BM_CONTENT_TYPE", "LOGIC_TYPE_ASSISTANT",
            "FILE_ENCRYPT_SIMPLE", "FILE_HEAD_ENCRYPT_BYTES"]
+
+
+# ── 2026-12-09 补：客服已读回执（sync-dm-im c4924d7，james）──
+# summary 第 10 个字段：客服已读到的最大 seq（会员维度，跨接待只增不减），会员侧显示双对勾用
+SCHEMA["CsSummaryResp"]["peerReadSeq"] = (10, "int64")
+# CS_PEER_READ_DELIVER（0x7009）帧体：客服已读位置实际往前推进时推给会员所有在线端
+SCHEMA["CsPeerReadDeliver"] = {"readSeq": (1, "uint64")}
