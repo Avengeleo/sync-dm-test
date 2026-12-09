@@ -1,4 +1,4 @@
-# 私人助理（专属客服）一期 · 流程与自测用例
+﻿# 私人助理（专属客服）一期 · 流程与自测用例
 
 依据：`docs-im/专属客服11-19/02-需求拆分与任务清单.md` 第 5 节的 35 条验收，以及第 2 节的任务编号。
 
@@ -21,14 +21,14 @@
 | 1、33、34 | 官方分类，客服号与私人助理分开 | A-1 | 客户端 | 手工（App） | 手工 |
 | 2 | H5 未登录 | A-6 | 服务端 + 客户端 | `test_03_member_auth.py`（/cs/v1 未登录 401） | dev 已跑通（`test_03`，2026-12-05）/ 手工（H5 提示） |
 | 3 | 只打开不建会话 | S-2 | 单元 + 黑盒 | `acceptance_test.go` 的 `TestAcceptNoSessionWithoutSend`；`test_05`：summary 只读，两次调用 readSeq、unread 不变 | 单元已覆盖 / dev 已跑通（`test_05`，2026-12-07） |
-| 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；上行帧和密文格式：`test_06`；超限拦截候选 `biz/send_test.go` | dev 已跑通（文字，`test_07`，2026-12-07）/ 自动（离线）/ 图片、文件、语音待补 |
+| 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；图片、文件、语音：`test_07` 的 `test_attachment_round_trip`（会员发 → 客服时间线原样解出 → 客服回复 → 会员收到密文、历史类型一致）、`test_member_oversized_attachment_rejected`（超限拒绝 41302 / 40001）；上行帧和密文格式：`test_06`；附件 BMessage 编码和加密规则：`test_08`；超限拦截候选 `biz/send_test.go` | dev 已跑通（文字、图片、文件、语音，`test_07`，2026-12-07；附件消息体未真传对象存储，见 5.8）/ 自动（离线）|
 | 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 升序（契约 R1）、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；候选 `assistant-srv/store/query_test.go` | dev 已跑通（`test_05`、`test_07`，2026-12-07）/ 候选单元 |
 | 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写 | 单元已覆盖 / 自动（本地）/ dev 已核对读接口与状态幂等写（第 5 节） |
 | 12 | 没有转接 | F-3 | 前端单元 | 候选 `sync-bi-web/.../CsConsole/__tests__/logic.test.js` | 候选单元 |
 | 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待） | 单元已覆盖 / dev 已跑通（`test_07`，13，2026-12-07） |
 | 15、16、22 | 角色判断、绑定、校验 | B-1、B-3 | 黑盒（本地） | `test_01`（未登录、错误密钥拒绝）；`test_02`（配置读取）；绑定写入待补 | 自动（本地，读）/ dev 已核对绑定与昵称校验（第 5 节）；编辑、解绑待补 |
 | 17、18、30 | 会话记录字段、用户详情跳转、无导出 | B-9、B-11、F-6、F-7 | 黑盒 + 手工 | `test_02`：records 的 sessions 与 total；导出与跳转手工 | 自动（本地）/ dev 已核对 records 接口与页面（第 5 节）/ 手工 |
-| 19、20、21 | 解密查看、库内只有密文、附件地址鉴权 | P0-1、S-9、B-12、F-5 | 离线 + 黑盒 + 单元 + 手工 | `test_04`：CsCipher 三字段原样保留；`test_06`：会员密文按 crypto-srv 的步骤解开（已和 Go 实现交叉验证）；`test_07`：客服时间线解出的明文和会员发的一致；候选 `crypto-srv/handler/cs_stored_test.go` | 自动（离线）/ dev 已跑通（文字，`test_07`，2026-12-07）/ 手工（库内密文、附件） |
+| 19、20、21 | 解密查看、库内只有密文、附件地址鉴权 | P0-1、S-9、B-12、F-5 | 离线 + 黑盒 + 单元 + 手工 | `test_04`：CsCipher 三字段原样保留；`test_06`：会员密文按 crypto-srv 的步骤解开（已和 Go 实现交叉验证）；`test_07`：客服时间线解出的明文和会员发的一致；附件同样原样解出，下行和历史里的密文不含明文地址、文件密钥；候选 `crypto-srv/handler/cs_stored_test.go` | 自动（离线）/ dev 已跑通（文字和三种附件，`test_07`，2026-12-07）/ 手工（库内密文）。21（附件地址鉴权）在新方案下服务端没有附件接口，见 F5 |
 | 23、35 | 用户端名称、标题、不展示接入记录 | A-2、S-6 | 客户端 | 手工 | 手工 |
 | 24～27 | 工作台布局、版本号、更早接待、只有进行中和待接入 | B-6、S-10、F-3 | 黑盒 + 前端单元 + 手工 | `test_02`：serving、pending、records；候选 `csCenter.test.js`；布局手工 | 自动（本地）/ dev 已核对工作台弹窗与 WS（第 5 节）/ 候选单元 / 手工 |
 | 28、29 | 欢迎语、结束语多语言回退 | B-4、S-2、S-4 | 单元 + 黑盒 | 候选 `assistant-srv/conf` 与 biz；`csCenter/__tests__/mapping.test.js`（需核对回退逻辑）；`test_07` 断言会员收到结束语（sysCode=2） | 候选单元 / dev 已跑通（`test_07`，2026-12-07；dev 需先配置简中结束语，见第 5.6 节） |
@@ -50,7 +50,7 @@
   5. 会员已读上报 → readSeq 前移（`test_07`）
   6. 客服结束接待 → 会员收到结束语（后台配了才写，dev 上 12-07 已配）；会员再发消息 → 新建接待（`test_07`）
 - 预期：同一时间只有一条未结束接待；历史按 seq 连续
-- 状态：dev 已跑通（`test_07`，`CS_ALLOW_WRITE=1`，客服在线且未满，2026-12-07）。只覆盖文字；图片、文件、语音待补
+- 状态：dev 已跑通（`test_07`，`CS_ALLOW_WRITE=1`，客服在线且未满，2026-12-07）。文字和图片、文件、语音的往返都已覆盖（附件见 F5）。会员发零补齐密文被拒（`CS_CHAT_ACK` 40001、不落库）于 2026-12-08 在 dev 跑通（5.9）
 
 ### F2 客服上下线与补分配（对应 7～11）
 - 步骤：客服 A 上线 → 待接入有人则分配 → 名下有进行中时点离线为「申请离线」，会话不转移、不再接新 → 全部结束后自动离线 → 上限调高时在线客服补分配
@@ -62,15 +62,17 @@
 
 ### F4 BI 断线重连补齐（对应 24～27）
 - 步骤：客服工作台连接中断 → 期间会员发消息 → 重连 → 经 assistant-gateway 按 seq 补齐，不重复、不丢
-- 状态：待补（前端 `connection.test.js` 候选；后端 WS 重放待确认）
+- 状态：dev 已跑通（`test_09_bi_reconnect.py`，2026-12-08，见 5.10）。服务端不重放历史（`assistant-gateway/service/agent_ws.go`），断线期间的消息只能靠 HTTP 补齐，用例按前端「往更新补齐」的口径（`timeline` + `beforeSeq`，直到翻过本地位置）验证。前端连接层和 `seqSync` 的单元覆盖见 `sync-bi-web` 的 `connection.test.js`、`store.test.js`（候选，未逐条核对）
 
 ### F5 附件（对应 19、20、21）
-- 步骤：会员先上传后绑定 → 客服取下载地址（有接待权限）→ 无权限客服被拒 → 库内只有密文
-- 状态：`/cs/v1/file/url` 未登录 401 可自动（待补用例）；其余待补
+- 方案：2026-12-01 起附件沿用单聊的 S3 直传（《私人助理-附件方案调整》）。**服务端不参与上传**，没有 `fileId`、没有 `/cs/v1/file/url`，`CS_CHAT` 帧上只有 `contentType`；地址、`teaKey`、文件名、大小都在加密的 `BMessage` 里。所以服务端能测的只有：正文存储和转发、类型标记、大小上限、密文。
+- 步骤（`test_07`，每种附件各一遍）：会员发附件（重发同一 `clientMsgId` 得到同一 seq）→ 客服时间线里类型对、解出的 `BMessage` 字段原样一致 → 客服回复同类型附件 → 会员收到 0x7004，`contentType` 对、发送方是私人助理、正文是密文且不含明文地址和文件密钥 → 会员历史 `by_seq` 里类型对、只有密文 → 客服回复超限被拒（图片 41302，文件和语音 40001）、不落库；另有会员侧超限被拒（`CS_CHAT_ACK` 带业务码，无 seq）
+- 离线（`test_08`）：`BMessage` 附件字段的编码和 BI 前端（protobufjs）逐字节一致；图片、语音整体 TEA、文件只加密头 32 字节、长度不变；上行帧 `contentType` 为 `CsMsgType`（文件为 3），明文里文件是 6
+- 状态：dev 已跑通（2026-12-07，见 5.8）。**没有真的上传对象存储**：上传凭证由业务服务器发放，消息体里的地址指向 `cs-selftest.invalid`。客户端和 BI 的真实 S3 直传、下载解密、BI 浏览器取凭证，需要在客户端、BI 前端联调时手工验证。验收 21 的「附件地址鉴权」在新方案下没有服务端接口可测，访问控制取决于桶的权限（方案调整文档第 3.5 节、第 4 节）
 
 ### F6 客服配置（对应 15、16、22、28、29）
 - 步骤：绑定客服（只能选没有客服角色的账号）→ 编辑五语种昵称 → 解绑前校验无进行中接待 → 改欢迎语、结束语 → 查看最近操作
-- 状态：读配置已自动（`test_02`，本地）。dev 上已手工绑定账号 107，并核对空昵称、超长昵称被拒绝（第 5 节）；12-07 已在 dev 手工配置简中欢迎语和结束语（5.6）。编辑昵称、解绑、其他语言的文案待补。「最近操作」缺查询接口，现在无法验收（见第 4 节）
+- 状态：读配置已自动（`test_02`，本地）。写操作由 `test_11_config_writes.py` 覆盖（2026-12-08，见 5.11）：昵称和上限的校验拒绝、昵称编辑后还原、解绑拒绝 40902 已跑通（有进行中会话时，`test_unbind_blocked_while_serving_40902`），40903 待定（需要组长状态，见 5.11）、不存在的客服、欢迎语和结束语校验、会员侧名称和图标校验、原样回写幂等。真正的绑定、解绑成功和 40903 保持跳过，F6 以现有覆盖收尾（决定见 5.11）。「最近操作」缺查询接口，现在无法验收（见第 4 节）
 
 ## 3. 单元自测清单（由 `test_10_unit_repos.py` 调用）
 
@@ -90,42 +92,18 @@
 
 仓库路径缺省取 sync-dm-test 的同级目录，可用 `CS_IM_REPO`、`CS_BI_WEB_REPO`、`CS_BI_API_REPO` 覆盖。
 
-## 4. 已知缺口（2026-12-08 按各仓库 develop 核对）
-
-### 4.1 功能没做完，相关验收现在过不了
-
-- **BI 附件收发（F-4、F-5）。** 客服只能发文字，选图片、文件、语音时提示「附件发送暂未开通」（`CsConsole/service/httpService.js` 的 `send`）。收到的附件只显示内嵌缩略图：原图不下载解密，文件不能下载，语音不能播放。上传通道也没定：bi-api 只有服务端表单上传 `/upload/file`，传到 BI 自己的桶，上限约 10MB，没有 STS 临时凭证，和开发指南 6.4、第 14 节写的「复用 BI 已有 S3 凭证」不一致。受影响的验收：4、5、19、21、31，以及 F5。
-- **「最近操作」没有查询接口（B-10）。** assistant-srv 会写操作日志：分配、结束（含超时）、改文案、上下线、绑定和解绑都有写入。但没有查询 RPC，assistant-gateway 没有对应路由，bi-web 也没接（`csCenter/source/index.js` 里有注释说明）。F6 的最后一步现在无法验收。
-- **用户详情的「客服会话」条数（B-11）。** bi-web 读 `csSessionCount`，读不到显示「-」。bi-api 的用户详情没有这个字段，assistant-srv 也没有按用户计数的接口。验收 18 只能核对跳转，条数无法验收。
-- **会话记录不能按昵称筛选。** B-9 的筛选项写的是「用户」，现在只能填用户 ID 或金刚号（金刚号先换成 ID），不能按昵称。要不要支持昵称以原型为准，验收 17 前确认。
-- **客服昵称上限不一致。** 服务端 32 字（`assistant-srv/biz/config.go` 的 `maxNicknameRunes`），需求和 bi-web 是 20 字。验收 22 的超长校验按哪个为准要先统一；5.1 里 33 字被拒是按服务端 32 字测的。
-
-### 4.2 上线前要处理
-
-- **欢迎语、结束语没有默认文案。** 后台没配时服务端不写（`assistant-srv/biz/send.go` 的 `welcomeDoc`、`end.go` 的 `endPrompt`），会员收不到，也不报错。stg、生产上线前要先在 BI 配好简中欢迎语和结束语，见 5.6 问题 1。
-- **cs_test 的 `msgType` 还是 12。** james 的 `ad3f047`（12-05）把下行 `MESChat.msgType` 固定为 1001，已由 `6e5809b` 合入 dm-im develop。cs_test 的 `CS_CHAT_MSG_TYPE`（`member_codec.py`）还是 12，`member_ws.py` 的上行 `CsChat` 也用这个值，`test_06` 的参考字节按 12 编码。dev 部署了含 `6e5809b` 的 develop 后要一起改成 1001。`test_07` 不校验下行的 `msgType`，不会因此失败。
-
-### 4.3 还没有自动化或还没跑过
+## 4. 已知缺口
 
 - 会员侧黑盒（`test_03`、`test_05`、`test_07`）要连测试环境的 http-gateway 和 im-gateway，本地没有 identify 服务，只能在测试环境跑。会员配置可直接复用 im_test 的 `IM_WS_URL`、`IM_HTTP_BASE_URL`、`IM_TOKEN`、`IM_USER_ID`。
-- `test_07` 只覆盖文字；图片、文件、语音要走 S3 直传，且要等 BI 附件做完（4.1）才能测完整往返。
-- 超时的黑盒（F3）需要在测试环境调短 `cs.session.timeout`，没做；逻辑由单元覆盖。
-- 断线重连补齐（F4）、附件鉴权（F5）、解绑报错（40902、40903）、两个会员同时分配给不同客服，都还没有黑盒。
-- **客服已读回执（12-08 新增）没有断言。** james 的 `c4924d7` 新增下行 0x7009，summary 返回 `peerReadSeq`；`d257921` 起客服正开着会话时服务端不再自动推进已读，改由 BI 显式上报。bi-web 已在这种情况下补报已读（`store/modules/csConsole.js` 收到消息时调 `clearUnread`）。`test_07` 有客服已读上报，但没断言会员收到 0x7009、summary 的 `peerReadSeq` 前移。
-- 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。`test_02` 的状态幂等写、`test_05` 的 mute 幂等写还没在 dev 跑过。
-
-### 4.4 待产品确认，确认后再定用例预期
-
-- **有进行中会话时点离线。** 需求写的是「被拒」，原型还有「挂起」；代码做的是「申请离线」：不再接新，进行中的结束后自动离线。F2 和单元按代码写。
-- **自动结束时长。** 原型里可以在后台设置，包括「永不结束」；现在只能改配置文件 `cs.session.timeout`，没有接口。
-- **视频。** 服务端接受会员发视频，BI 不认这个类型，显示成未知消息。
-- **语音格式。** BI 浏览器录音是 webm/opus，单聊语音是 Speex，和 App 播放能否互通要定。
-
-### 4.5 已解决（保留备查）
-
-- bi-api 反代已合入 develop（`bf83eda1`），dev 已部署，`/admin/cs/*` 不再返回 404。`test_02` 的只读用例 2026-12-07 已跑通。
-- 会员 `IM_TOKEN`、`IM_USER_ID`（dev 测试会员）2026-12-07 已更新，`test_05`、`test_07` 已在 dev 跑通（见 5.6）。
-- 工作台显示会员昵称和金刚号（B-6）：2026-12-08 已合入 bi-web develop（`1faa6e7d`）。dev 重新部署后要核对列表、右侧信息栏和搜索；如果只显示用户 ID，先查客服账号调 `/admin/user/list` 有没有权限。
+- 附件（图片、文件、语音）：`test_07` 已覆盖服务端的存储、转发、类型和大小上限，但没有真的上传对象存储（服务端不参与上传，上传凭证由业务服务器发放）。真实 S3 直传、下载和解密靠客户端、BI 前端联调手工验证。
+- 超时的黑盒需要在测试环境调短 `cs.session.timeout`，没做；逻辑由单元覆盖。
+- **会员侧名称和图标在 dev 未配简体中文。** 2026-12-08 `GET /config/client_profile` 返回 `names={}`。保存时要求简中，所以这个状态不能原样回写（`test_11` 对应用例跳过）。上线前要先在 BI 配好会员侧名称和图标，和欢迎语、结束语一样，后台不配就不生效（见 5.6 问题 1）。
+- bi-api 反代已合入 develop（`bf83eda1`），dev 已部署，`/admin/cs/*` 不再返回 404。`test_02` 的只读用例 2026-12-07 用更新后的 `BI_TOKEN` 跑通（写用例未开 `CS_ALLOW_WRITE`，未跑）。
+- 会员 `IM_TOKEN` / `IM_USER_ID`（dev 测试会员）2026-12-07 已更新，`test_05`、`test_07` 已在 dev 跑通（见第 5.6 节）。
+- 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
+- **「最近操作」没有查询接口（B-10）。** assistant-srv 会写操作日志：分配、结束（含超时）、改文案、上下线、绑定和解绑都有写入。但没有查询 RPC，assistant-gateway 没有对应路由，bi-web 也没接（`csCenter/source/index.js` 里有注释说明）。F6 的最后一步现在无法验收。
+- **欢迎语、结束语没有默认文案。** 后台没配时服务端不写（`assistant-srv/biz/send.go` 的 `welcomeDoc`、`end.go` 的 `endPrompt`），会员收不到，也不报错。stg、生产上线前要先在 BI 配好简中欢迎语和结束语，见 5.6 问题 1。
+- **`MESChat.msgType` 取值。** sync-dm-im 的 `ad3f047`（2026-12-05）已把私人助理的 `msgType` 固定为 1001，已合 develop。cs_test 的 `CS_CHAT_MSG_TYPE` 和 `test_06` 的参考字节已改为 1001（2026-12-07），dev 上 `test_07` 校验下行为 1001 并通过。《客户端开发指南》§6.2、§7 已改为 1001（客户端 2026-12-01 确认），与代码一致。仍有一处待确认：上行的 `MESChat.msgType` 服务端不读取（im-gateway 只用 `CsChat.contentType`），客户端实际发的值未在 dev 上验证。
 
 ## 5. dev 环境自测记录（2026-12-05、12-07）
 
@@ -217,7 +195,7 @@
 
 本轮未覆盖：
 
-- 图片、文件、语音的会员端往返（`test_07` 只覆盖文字）。
+- 图片、文件、语音的会员端往返（`test_07` 已覆盖，见 5.8）。
 - 超时自动结束（需要把 `cs.session.timeout` 调短）。
 - 两个会员同时进待接入、分配给不同客服（需要多个会员账号）。
 - BI 写用例：`test_02` 的状态幂等写、`test_05` 的 mute 幂等写（需要 `CS_ALLOW_WRITE=1` 单独跑）。
@@ -242,3 +220,94 @@
 发现并修复：会话记录页进页时弹「数据正在处理，请勿重复提交」。原因是 `csAdmin.biAdmins` 用 POST 查询，列表和客服下拉同时调用，被防重复提交拦截器拦下，同时「接待客服」退回显示昵称。已给 `biAdmins` 加 `repeatSubmit: false`，提示消失，接待客服显示后台名称。
 
 未验证：「客服」角色的账号实际登录后的菜单（dev 没有只挂该角色的账号），上线 SQL 没有在 MySQL 上实际执行。
+
+### 5.8 2026-12-07 附件（图片、文件、语音）往返（dev）
+
+环境：同 5.6（dev 测试会员、客服 107，`CS_ALLOW_WRITE=1`）。消息体里的地址是 `https://cs-selftest.invalid/...`，没有上传对象存储。
+
+结果：`test_07` 新增 6 个用例全部通过（`test_attachment_round_trip` × 图片、文件、语音；`test_member_oversized_attachment_rejected` × 图片、文件、语音），原有 2 个用例和 `test_05` 一并复跑通过（15 项，约 46 秒）。离线 `test_08` 33 项通过。`CS_RUN_UNIT` 全量 118 通过，仍是 im-gateway 两个包在 Windows 上编译失败（`gev`）。
+
+验证的内容：
+
+- 会员发图片、文件、语音：ACK 带 seq；同一个 `clientMsgId` 重发返回原 seq。
+- 客服时间线：`msgType` 是 2、3、4；解出的 `BMessage` 里 `url`、`thumbUrl`、`thumbData`（图片用 32KB，客户端上限）、`teaKey`、`MD5`、`fileLength`、`fielName`、`duration`、宽高、`extension`、`logicType=1` 原样一致，文件的 `contentType` 是 6。
+- 客服回复同类型附件：返回的消息 `msgType` 对；会员收到 0x7004，`contentType` 对，发送方是私人助理，正文是密文，不含明文地址和 `teaKey`；回 0x7003、已读后 `readSeq` 前移；客服时间线里解出回复的原样 `BMessage`。
+- 会员 `by_seq` 历史：两条附件的 `msgType`、`senderType` 对，只有密文。
+- 超限：图片正文（内嵌缩略图 160KB）→ 41302；文件、语音正文（20KB 以上的多余字段 160KB）→ 40001。会员侧返回的 ACK `errcode` 同上、`seq` 为 0；客服侧回复被拒后不落库。
+
+没有覆盖：
+
+- 真实 S3 直传、取 STS 凭证、下载后按 `teaKey` 解密（服务端不参与，要客户端或 BI 前端联调）。
+- 会员收到的下行密文的内容解密（没有会员侧私钥，只能验证是密文、类型对、不含明文地址）。
+- 下行发送给不同客户端平台（H5、App）的密文差异。
+- 语音格式（拟改 MP3，待各端确认）：测试里 `extension` 取 `mp3` 只是占位，服务端不校验。
+- `fileEncryptType` 的数值（单聊现行取值）：测试取 1，服务端原样透传。
+
+### 5.9 2026-12-08 坏密文 40001 与 dev 全量回归
+
+背景：会员上行零补齐（非 PKCS#7）时，之前 assistant-srv 统一返回 50301（可重试），客户端反复重试。`9c2d5463`（已合 develop `55a65f0e`）改为 crypto-srv 返回码 2、assistant-srv 返回 40001。
+
+新增用例：
+
+- `test_07_member_flow.py::test_member_zero_padded_cipher_rejected_as_40001`：会员发零补齐密文，断言 `CS_CHAT_ACK` errcode 为 40001（不是 50301）、`seq == 0`。`member_ws.send_bmessage` 增加 `s_content` 参数用于负向测试。
+
+结果（dev，`CS_ALLOW_WRITE=1`，`pytest cs_test/tests/test_02_bi_workbench.py test_05_member_live.py test_07_member_flow.py`）：22 项全部通过，约 48 秒。
+
+- `test_02`：6 项，含 `test_status_idempotent_write`。
+- `test_05`：7 项，含 `test_mute_idempotent_write`。
+- `test_07`：9 项，含文字、图片、文件、语音往返，超限拒绝 × 3，版本门控，零补齐 40001。
+
+同日 dev 日志（最近 24 小时）：有 14 次 `rejected bad cipher`，全部是 crypto-srv `member padding: bad pad length`，同一个会员账号，客户端仍在零补齐上行，属于客户端侧问题。
+
+### 5.10 2026-12-08 F4：BI 工作台 WS 断线重连后按 seq 补齐（dev）
+
+新增文件：
+
+- `cs_test/bi_ws.py`：工作台 WS 客户端（JSON 帧，`login` → `login.ack`，见 `sync-bi-web/.../connection/protocol.js`）。
+- `cs_test/tests/test_09_bi_reconnect.py::test_reconnect_gap_fill`。
+
+用例步骤：
+
+1. 会员发一条，确认接待在本客服名下。
+2. 工作台 WS 登录成功后断开，记下本地位置（断开前时间线最新页的最大 seq）。
+3. 断线期间，会员连发两条（b1、b2）。
+4. 工作台 WS 重连登录，收 3 秒推送，只记录、不断言。
+5. 按前端「往更新补齐」复刻：从最新页往前翻 `timeline`（`beforeSeq`、`limit=20`），直到 `fresh.length < page.length` 或翻过本地位置。断言 b1、b2 都在，seq 与发送时一致，明文一致，seq 不重复。
+6. 会员用 b1 的 `clientMsgId` 重发：返回原 seq，补齐结果不增加。
+
+结果：1 项通过（约 8 秒）。重连后收到的 `message.new` 为 0 条，和 `agent_ws.go` 的"不重放"一致。所以断线期间的消息只能靠 HTTP 补齐，前端 `resumed` 后的补齐逻辑是必需的。
+
+未覆盖：
+
+- 断线期间有多个会话、多个会员时的补齐（需要多个会员账号）。
+- 断线期间有附件消息的补齐（附件的明文 BMessage 在补齐结果里原样返回，逻辑同文字，未单独验证）。
+- 真实网络中断（网关侧 75 秒无心跳断开）：用例是主动关闭 WS 模拟断线，没有等服务端超时。
+
+### 5.11 2026-12-08 F6：客服配置写操作（dev）
+
+新增文件：
+
+- `cs_test/tests/test_11_config_writes.py`（8 项）。
+- `cs_test/client.py` 的 `CsBiClient` 增加 `put`、`delete`（`_request`）。
+
+结果：7 项通过，2 项跳过（共 9 项）。新增 `test_unbind_blocked_while_serving_40902`：会员发一条让客服 107 有进行中会话，DELETE 返回 40902，绑定状态不变，最后结束接待。
+
+通过的用例（全部拒绝、不改数据，或写后还原）：
+
+- 昵称和上限校验：简中为空（42203）、缺简中（42203）、简中超 32 字（42203）、不支持的语言（40001）、上限为 0（42203）。拒绝后昵称和上限不变。
+- 昵称编辑：加一个英文昵称，列表和响应里都能查到，然后还原，还原后和修改前一致。
+- 不存在的客服：编辑、解绑都返回 40001。
+- 欢迎语、结束语：文案类型错误、不支持的语言、超 200 字、简中为空、空列表，都返回 40001，拒绝后不变；原样回写后不变。
+- 会员侧名称和图标：简中为空、超 32 字、不支持的语言、图标不是 http(s)，都返回 40001，拒绝后不变。
+
+跳过的用例：
+
+- `test_unbind_guard_without_unbinding`：测试客服既不是组长，也没有进行中会话。DELETE 会真的解绑，这里不做。40903（组长不能解绑）需要先把组长设为测试客服，会改 dev 的组配置，待确认后再做。
+- `test_client_profile_roundtrip_idempotent`：dev 上会员侧名称 `names={}`，没配简中，原样回写会被校验拒绝。配好后这条用例会自动执行。
+
+未覆盖：
+
+- 真正的绑定、解绑成功：需要专门的测试客服账号。2026-12-08 尝试用 `cs_test/scripts/create_bi_test_admin.py` 在 dev 的 BI 后台建无角色的管理员，两次都被服务端以 50023「手机号和谷歌验证器至少绑定一个」拒绝（用过的手机号 15527133333），没有写库。决定：这两条用例保持跳过，F6 以现在的覆盖收尾。以后有可用的测试客服账号（给出 ID）再补。
+- 40903（组长不能解绑）：dev 默认组没有组长，`test_leader_blocks_unbind_40903_then_restore` 会跳过。要跑需要 dev 设一个组长且保留（API 无法把组长恢复成 0），同样不做。
+- 组长更换、默认组改名：会改变 dev 的组配置，这里未做。
+- 「最近操作」：没有查询接口。

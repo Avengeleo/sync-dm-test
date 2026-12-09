@@ -6,7 +6,7 @@
   BContent、BMessage 来自 dm-common/utils/tea_encrypt/tea_proto/tea.proto（无 package）。
 - TEA：dm-common 的 TeaEncryptBytes（16 轮）对 key=00..0f、明文=00..14（21 字节，末尾 5 字节不足一块）的输出。
 - 整条上行密文链路已用 crypto-srv 的 decryptHybridBContentNoLog 交叉验证过一次（Python 加密、Go 解开、
-  剥零后解出 BMessage），这里用同样的步骤在 Python 里还原，防止以后改坏。
+  去补齐后解出 BMessage），这里用同样的步骤在 Python 里还原，防止以后改坏。
 
 对应验收：4、5（四种消息收发的上行格式）、19、20（会员密文只有私人助理私钥能解）。
 """
@@ -24,8 +24,11 @@ from cs_test.member_crypto import (
     rsa_encrypt_pkcs1v15,
     tea_decrypt,
     tea_encrypt,
-    text_bmessage,
+    pkcs7_pad,
+    pkcs7_unpad,
     zero_pad,
+    zero_unpad,
+    text_bmessage,
 )
 from cs_test.member_ws import (
     CS_CHAT,
@@ -53,7 +56,9 @@ ENCODE_VECTORS = [
             },
             "contentType": CS_MSG_TYPE["CS_TEXT_MSG"], "lang": "zh-CN", "clientVersion": "2.31.0",
         },
-        "0a1e08904e10e9071a03632d31200c30013a090a026162120378797a5a02763310011a057a682d434e2206322e33312e30",
+        # MESChat.msgType 已从 12 改为 1001（varint e9 07），外层长度 1e → 1f。没有 protoc，按字段号手工改，
+        # test_ws_encode_matches_protoc 会用 Python 编码器和这里的字节比对，改错会失败
+        "0a1f08904e10e9071a03632d3120e9073001" "3a090a026162120378797a5a02763310011a057a682d434e2206322e33312e30",
     ),
     ("CsRead", {"readSeq": 43}, "082b"),
     ("CsFocus", {"open": True}, "0801"),
@@ -75,7 +80,8 @@ DECODE_VECTORS = [
     ),
     (
         "CsMsgDeliver",
-        "0a1e08e90710904e1a036d2d39200c28fbffaf9aae3330013a0201025a027631102b18022001280a",
+        # 同上：msgType 12 → 1001，外层长度 1e → 1f
+        "0a1f08e90710904e1a036d2d3920e907" "28fbffaf9aae3330013a0201025a027631102b18022001280a",
         {
             "chat": {
                 "sToId": 1001, "sFromId": 10000, "sMsgId": "m-9", "msgType": CS_CHAT_MSG_TYPE,
@@ -156,11 +162,20 @@ def test_tea_matches_go_implementation():
     assert tea_decrypt(out, TEA_KEY) == TEA_PLAIN
 
 
-@pytest.mark.parametrize("n,padded", [(0, 0), (1, 8), (7, 8), (8, 8), (9, 16), (16, 16)])
-def test_zero_pad_to_block(n, padded):
-    out = zero_pad(b"\x01" * n)
+@pytest.mark.parametrize("n,padded", [(0, 8), (1, 8), (7, 8), (8, 16), (9, 16), (16, 24)])
+def test_pkcs7_pad_to_block(n, padded):
+    """PKCS#7：整块时也补满一块，补齐字节的值等于补齐长度。"""
+    out = pkcs7_pad(b"\x01" * n)
     assert len(out) == padded
-    assert out[n:] == b"\x00" * (padded - n)
+    assert out[n:] == bytes([padded - n]) * (padded - n)
+    assert pkcs7_unpad(out) == b"\x01" * n
+
+
+@pytest.mark.parametrize("bad", [b"", b"\x01\x02\x03", b"\x01" * 7 + b"\x00", b"\x01" * 7 + b"\x09",
+                                 b"\x01\x02\x03\x04\x05\x06\x02\x03"])
+def test_pkcs7_unpad_rejects_bad_padding(bad):
+    with pytest.raises(ValueError):
+        pkcs7_unpad(bad)
 
 
 def test_load_public_key_pkix_and_pkcs1():
@@ -178,19 +193,21 @@ def test_rsa_pkcs1v15_round_trip():
 
 @pytest.mark.parametrize("text", ["[cs-selftest] 你好", "1234567", "12345678", "x"])
 def test_member_cipher_decrypts_like_crypto_srv(text):
-    """按 crypto-srv CsToStored 的步骤解：RSA 解出 TEA 密钥 → TEA 解密 → 剥掉末尾的 0 → BMessage。"""
+    """按 crypto-srv CsToStored 的步骤解：RSA 解出 TEA 密钥 → TEA 解密 → 严格去 PKCS#7 补齐 → BMessage。"""
     bc = decode("BContent", member_cipher(text_bmessage(text), TEST_PUB_PKIX))
     tea_key = _rsa_decrypt_pkcs1v15(bc["secretKey"])
     assert len(tea_key) == 16
-    assert len(bc["cipherData"]) % 8 == 0, "补零后必须整块，否则末尾会明文直出"
-    plain = tea_decrypt(bc["cipherData"], tea_key).rstrip(b"\x00")
+    assert len(bc["cipherData"]) % 8 == 0, "补齐后必须整块，否则末尾会明文直出"
+    plain = zero_unpad(tea_decrypt(bc["cipherData"], tea_key))
     msg = decode("BMessage", plain)
     assert msg["contentType"] == 1 and msg["content"] == text
 
 
 def test_bi_reply_body_is_base64_bmessage():
     msg = decode("BMessage", base64.b64decode(bi_reply_body("客服回复")))
-    assert msg == {"contentType": 1, "content": "客服回复"}
+    # decode 会带出 schema 里所有字段（附件字段取默认值），只比文字消息用到的两个，其余必须是默认值
+    assert msg["contentType"] == 1 and msg["content"] == "客服回复"
+    assert not msg["url"] and not msg["teaKey"] and not msg["logicType"]
 
 
 # ── CsWsClient 的收发逻辑（假连接，不需要服务）──
@@ -249,7 +266,7 @@ def test_ws_send_text_frame_and_buffering():
     assert (chat["sToId"], chat["sFromId"], chat["sMsgId"]) == (10000, 1001, "cid-1")
     assert chat["msgType"] == CS_CHAT_MSG_TYPE and chat["encrypt"] == 1 and chat["encryptVersion"] == "v7"
     bc = decode("BContent", chat["sContent"])
-    plain = tea_decrypt(bc["cipherData"], _rsa_decrypt_pkcs1v15(bc["secretKey"])).rstrip(b"\x00")
+    plain = zero_unpad(tea_decrypt(bc["cipherData"], _rsa_decrypt_pkcs1v15(bc["secretKey"])))
     assert decode("BMessage", plain)["content"] == "你好"
 
     got = c.recv_deliver(match=lambda m: m["sysCode"] == CS_SYS_CODE["CS_SYS_WELCOME"])
@@ -269,3 +286,41 @@ def test_ws_read_and_deliver_ack_frames():
     (cmd1, body1), (cmd2, body2) = [frame.parse_frame(x) for x in c.ws.sent]
     assert (cmd1, body1.hex()) == (CS_READ, "082b")
     assert (cmd2, body2.hex()) == (CS_MSG_DELIVER_ACK, "08904e10e9071a036d2d3920fbffaf9aae33")
+
+# ── 会员侧零填充（老 IM TEA 规则）：明文是 BMessage 的 protobuf，去填充按字段边界，teaKey 末字节 0x00 不能被截断 ──
+
+
+def _bmessage_with_tea_key_tail_zero():
+    # contentType=1；field 23（bytes，teaKey，16 字节，末字节 0x00）
+    return b"\x08\x01" + b"\xba\x01\x10" + b"\x11" * 15 + b"\x00"
+
+
+@pytest.mark.parametrize(
+    "plain",
+    [
+        b"\x08\x01",  # 短明文
+        b"\x08\x00",  # varint 值 0 是合法字段值
+        b"\x0a\x03abc\x08\x08",  # 整块长度（无额外补齐）
+        _bmessage_with_tea_key_tail_zero(),  # 末尾 teaKey 末字节为 0x00
+    ],
+)
+def test_zero_pad_roundtrip_keeps_protobuf_tail(plain):
+    padded = zero_pad(plain)
+    assert len(padded) % 8 == 0
+    assert 0 <= len(padded) - len(plain) < 8
+    assert padded[len(plain):] == b"\x00" * (len(padded) - len(plain))
+    assert zero_unpad(padded) == plain
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        b"\x01" * 8,  # 字段号 0
+        b"\x0a\x10abc" + b"\x00" * 3,  # 长度前缀超出实际字节
+        b"\x08\x01" + b"\x00" * 5 + b"\x01",  # 补齐区含非零字节
+        b"\x00" * 8,  # 整块全零，补齐超过 7 字节（无正文）
+    ],
+)
+def test_zero_unpad_rejects_non_protobuf(bad):
+    with pytest.raises(ValueError):
+        zero_unpad(bad)

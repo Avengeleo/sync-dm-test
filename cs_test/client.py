@@ -70,6 +70,20 @@ class CsBiClient(BaseClient):
     def end(self, session_id):
         return self.post(f"{self.prefix}/sessions/{session_id}/end", json={})
 
+    # ── 客服配置（第 10 节）──
+
+    def _request(self, method, path, json=None, auth=True):
+        h = dict(self.default_headers) if auth else {}
+        h["Content-Type"] = "application/json"
+        resp = self.session.request(method, self.base_url + path, json=json, headers=h, timeout=self.timeout)
+        return self._wrap(resp)
+
+    def put(self, path, json=None, auth=True):
+        return self._request("PUT", path, json=json, auth=auth)
+
+    def delete(self, path, auth=True):
+        return self._request("DELETE", path, auth=auth)
+
     def internal_me(self, internal_token):
         """bi-api 内部接口，只在 bi-api 模式下有意义（assistant-gateway 不提供这个路径）。"""
         return self.get(
