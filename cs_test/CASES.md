@@ -23,9 +23,9 @@
 | 3 | 只打开不建会话 | S-2 | 单元 + 黑盒 | `acceptance_test.go` 的 `TestAcceptNoSessionWithoutSend`；`test_05`：summary 只读，两次调用 readSeq、unread 不变 | 单元已覆盖 / dev 已跑通（`test_05`，2026-12-07） |
 | 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；图片、文件、语音：`test_07` 的 `test_attachment_round_trip`（会员发 → 客服时间线原样解出 → 客服回复 → 会员收到密文、历史类型一致）、`test_member_oversized_attachment_rejected`（超限拒绝 41302 / 40001）；上行帧和密文格式：`test_06`；附件 BMessage 编码和加密规则：`test_08`；超限拦截候选 `biz/send_test.go` | dev 已跑通（文字、图片、文件、语音，`test_07`，2026-12-07；附件消息体未真传对象存储，见 5.8）/ 自动（离线）|
 | 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 升序（契约 R1）、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；客服已读回执 `test_agent_read_receipt_0x7009`（0x7009、summary 的 `peerReadSeq`，2026-12-09 补）；`test_04`：0x7009 帧体和 `peerReadSeq` 的 protoc 参考字节；候选 `assistant-srv/store/query_test.go` | dev 已跑通（`test_05`、`test_07`，2026-12-07）/ 候选单元 / 已读回执还没在 dev 跑 |
-| 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写 | 单元已覆盖 / 自动（本地）/ dev 已核对读接口与状态幂等写（第 5 节） |
+| 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写；`test_15`：两个会员同时进线，按开始时的负载算出该分给谁，核对实际分配、不超上限（2026-12-09 补）；压测 `scripts/load_assign.py` | 单元已覆盖 / 自动（本地）/ dev 已核对读接口与状态幂等写（第 5 节）/ `test_15` 和压测还没在 dev 跑 |
 | 12 | 没有转接 | F-3 | 前端单元 | 候选 `sync-bi-web/.../CsConsole/__tests__/logic.test.js` | 候选单元 |
-| 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待） | 单元已覆盖 / dev 已跑通（`test_07`，13，2026-12-07） |
+| 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待）；`test_14`：等满超时，会话记录 endReason=2、结束语、再发进新接待（2026-12-09 补） | 单元已覆盖 / dev 已跑通（`test_07`，13，2026-12-07）/ `test_14` 要在测试环境调短超时后跑，还没跑 |
 | 15、16、22 | 角色判断、绑定、校验 | B-1、B-3 | 黑盒（本地） | `test_01`（未登录、错误密钥拒绝）；`test_02`（配置读取）；`test_11`（昵称和上限校验、编辑后还原、解绑拒绝、昵称 20 字边界 `test_nickname_limit_twenty_chars`）；真正的绑定、解绑成功不做（见 5.11） | 自动（本地，读）/ dev 已跑通（`test_11`，2026-12-08，见 5.11）；20 字边界要等 dev 部署 sync-dm-im `3e704cd` 后跑 |
 | 17、18、30 | 会话记录字段、用户详情跳转、无导出 | B-9、B-11、F-6、F-7 | 黑盒 + 手工 | `test_02`：records 的 sessions 与 total；`test_12`：用户详情「客服会话」条数（B-11），和 records 按同一 userId 的 total 交叉核对；导出与跳转手工 | 自动（本地）/ dev 已核对 records 接口与页面（第 5 节）/ 自动（需环境，`test_12` 要等 dev 部署 B-11 后跑）/ 手工 |
 | 19、20、21 | 解密查看、库内只有密文、附件地址鉴权 | P0-1、S-9、B-12、F-5 | 离线 + 黑盒 + 单元 + 手工 | `test_04`：CsCipher 三字段原样保留；`test_06`：会员密文按 crypto-srv 的步骤解开（已和 Go 实现交叉验证）；`test_07`：客服时间线解出的明文和会员发的一致；附件同样原样解出，下行和历史里的密文不含明文地址、文件密钥；候选 `crypto-srv/handler/cs_stored_test.go` | 自动（离线）/ dev 已跑通（文字和三种附件，`test_07`，2026-12-07）/ 手工（库内密文）。21（附件地址鉴权）：会员侧没有服务端附件接口；BI 侧取上传凭证的接口只给已绑定客服（方案 A，2026-12-08），由 `test_13` 覆盖（非客服 40301、kind 校验、凭证字段和 no-store），还没在 dev 跑，见 F5 |
@@ -55,10 +55,11 @@
 ### F2 客服上下线与补分配（对应 7～11）
 - 步骤：客服 A 上线 → 待接入有人则分配 → 名下有进行中时点离线为「申请离线」，会话不转移、不再接新 → 全部结束后自动离线 → 上限调高时在线客服补分配
 - 状态：单元已覆盖（`acceptance_test.go`，含多实例并发分配）；黑盒只做上下线幂等写（`test_02`，需 `CS_ALLOW_WRITE=1`）。dev 上已手工核对读接口、状态幂等写和在线/离线切换（第 5 节）
+- 2026-12-09 补：`test_15_two_members_assign.py`（两个会员同时进线，按负载分配）和压测 `scripts/load_assign.py`（一批会员同时进线：分到条数、等待接入时长、不超上限、先进先出、每人一条未结束接待）。都在假后端上演练过，还没在 dev 跑
 
 ### F3 超时自动结束（对应 13、14）
 - 步骤：双方连续 10 分钟无新消息 → 进行中和待接入都自动结束 → 写结束语 → 操作日志记「超时」
-- 状态：单元已覆盖（`TestAcceptTimeoutDistinguishedFromManual`、`assistant-job/job/timeout_test.go`）。黑盒要在测试环境把 assistant-srv 的 `cs.session.timeout` 调短（例如 `1m`）并运行 assistant-job，暂未做
+- 状态：单元已覆盖（`TestAcceptTimeoutDistinguishedFromManual`、`assistant-job/job/timeout_test.go`）。黑盒 `test_14_timeout_auto_end.py` 已写（2026-12-09）：会员发一条后双方不说话，等超时时长 + 一个扫描周期，核对会话记录 endReason=2、不记客服、空闲时长不短于超时、会员历史有结束语，再发进新接待；配了 `CS_METRICS_URL` 时核对 `assistant_session_end_total{reason="timeout"}` 增加。要先把测试环境 assistant-job 的 `session_timeout` 和 assistant-srv 的 `cs.session.timeout` 调成一样的短值（例如 `1m`），再设 `CS_RUN_TIMEOUT=1`、`CS_SESSION_TIMEOUT_SEC` 跑。压测脚本的 `--timeout-sec` 也能批量核对超时结束
 
 ### F4 BI 断线重连补齐（对应 24～27）
 - 步骤：客服工作台连接中断 → 期间会员发消息 → 重连 → 经 assistant-gateway 按 seq 补齐，不重复、不丢
@@ -123,8 +124,10 @@
 
 - 会员侧黑盒（`test_03`、`test_05`、`test_07`）要连测试环境的 http-gateway 和 im-gateway，本地没有 identify 服务，只能在测试环境跑。会员配置可直接复用 im_test 的 `IM_WS_URL`、`IM_HTTP_BASE_URL`、`IM_TOKEN`、`IM_USER_ID`。
 - 附件（图片、文件、语音）：`test_07` 已覆盖服务端的存储、转发、类型和大小上限，但没有真的上传对象存储。真实 S3 直传、下载和解密靠客户端、BI 前端联调手工验证。BI 取上传凭证的接口由 `test_13` 覆盖，还没在 dev 跑；dev 配好 `upload` 段（待办 O-1、O-2）之前，客服取凭证的 3 条会跳过。
-- 超时的黑盒需要在测试环境调短 `cs.session.timeout`，没做；逻辑由单元覆盖。
-- 两个会员同时分配给不同客服，还没有黑盒。
+- 超时的黑盒：`test_14` 已写（2026-12-09），要在测试环境调短超时后才跑得完（默认 10 分钟），还没跑。
+- 两个会员同时分配：`test_15` 已写（2026-12-09），要第二个会员（`IM_TOKEN2` / `IM_USER_ID2`）、至少两位在线没满的客服、待接入为空，还没在 dev 跑。dev 上有人同时进线或结束会话时预期可能不准，失败信息带开始时的客服负载。
+- 接待监控指标（S-11，sync-dm-im `46312ca`）：`test_16` 只读核对三个新指标在、待接入数和工作台一致；等待时长、结束次数的增量由 `test_15`、`test_14` 在配了 `CS_METRICS_URL` 时核对。要 dev 部署 `064985a` 并给 assistant-srv 设 `PROMETHEUS_PORT`。
+- 压测（任务清单第 5 阶段「压测分配与自动结束」）：`scripts/load_assign.py` 已写，要一批测试会员的 token（`CS_LOAD_MEMBERS_FILE`），还没在 dev 跑。会员数就是同时进线数，一个会员同一时间只有一条接待。
 - 非客服账号的用例（`test_12` 的「非客服也能查」、`test_13` 的 40301）共用 conftest 的 `non_agent_client`：gateway 模式用没绑定的账号 ID（`CS_NON_AGENT_ADMIN_ID`，缺省 999999999）直接跑；bi 模式要一个非客服账号的 BI 登录 token（`CS_NON_AGENT_BI_TOKEN`），没配就跳过。
 - **客服已读回执（12-08 新增）的用例已写，还没在 dev 跑。** james 的 `c4924d7` 新增下行 0x7009，summary 返回 `peerReadSeq`。从 `d257921` 起，客服正开着会话时服务端不再自动推进已读，改由 BI 显式上报；bi-web 在这种情况下会补报已读（`store/modules/csConsole.js` 收到消息时调 `clearUnread`）。
   - 2026-12-09 在 `test_07` 末尾补 `test_agent_read_receipt_0x7009`：客服上报已读后，会员收到 0x7009，summary 的 `peerReadSeq` 前移；再报同一位置不前移，3 秒内不再推。

@@ -15,8 +15,11 @@ cs_test/
 ├── member_crypto.py        # 会员上行密文：TEA + RSA PKCS#1 v1.5（纯 Python，已和 crypto-srv 交叉验证）
 ├── member_ws.py            # CsWsClient：在 im_test 的 ImWsClient 上加 0x7001～0x7009（0x7009 客服已读回执，2026-12-09 补）
 ├── conftest.py             # fixtures：bi_client、super_client、anon_client、wrong_secret_client、member_base_url、allow_write、non_agent_client
+├── multi_member.py         # 第二个会员、压测会员列表、会话记录轮询、按服务端规则模拟分配（2026-12-09 补）
+├── metrics_scrape.py       # 读 assistant-srv 的 /metrics（多实例求和，2026-12-09 补）
 ├── scripts/
-│   └── start_local_stack.ps1   # 本地拉起 etcd、kafka、assistant-srv、assistant-gateway（幂等）
+│   ├── start_local_stack.ps1   # 本地拉起 etcd、kafka、assistant-srv、assistant-gateway（幂等）
+│   └── load_assign.py          # 分配与自动结束压测（测试环境，CS_ALLOW_WRITE=1 且 CS_ALLOW_LOAD=1 才跑）
 └── tests/
     ├── test_01_bi_auth.py        # 未登录、错误内部密钥被拒绝（黑盒）
     ├── test_02_bi_workbench.py   # 工作台读接口 + 配置读取；幂等写需 CS_ALLOW_WRITE=1（黑盒）
@@ -30,7 +33,10 @@ cs_test/
     ├── test_10_unit_repos.py     # 调用 go test / node --test（单元，需 CS_RUN_UNIT=1）
     ├── test_11_config_writes.py  # 客服配置写操作：昵称（含 20 字边界）、解绑守卫、文案、会员侧名称图标，写后还原（需 CS_ALLOW_WRITE=1）
     ├── test_12_user_session_count.py  # 用户详情「客服会话」条数（B-11），和会话记录 total 交叉核对（黑盒，只读）
-    └── test_13_bi_upload_credentials.py  # BI 客服取附件直传凭证（B-12，方案 A）：40001、40301、字段和 no-store，不打印密钥（黑盒，只读）
+    ├── test_13_bi_upload_credentials.py  # BI 客服取附件直传凭证（B-12，方案 A）：40001、40301、字段和 no-store，不打印密钥（黑盒，只读）
+    ├── test_14_timeout_auto_end.py   # 超时自动结束（F3，验收 13、14）：要等满超时时长，CS_RUN_TIMEOUT=1 才跑
+    ├── test_15_two_members_assign.py # 两个会员同时进线，按负载分给客服（验收 7～9；要两个会员、两位在线客服）
+    └── test_16_metrics.py            # assistant-srv 接待监控指标（S-11）：指标在、待接入数和工作台一致（CS_METRICS_URL）
 ```
 
 ## 成功码
@@ -89,6 +95,12 @@ $env:CS_ALLOW_WRITE="1"          # 可选：幂等写
 | `CS_IM_REPO` / `CS_BI_WEB_REPO` / `CS_BI_API_REPO` | 本地仓库路径 | sync-dm-test 的同级目录 |
 | `CS_NODE_BIN` | node 可执行文件 | PATH 里的 node |
 | `CS_TEST_MONGO_URI`、`CS_TEST_REDIS_ADDR` | assistant-srv biz/store 单元测试 | 没有则跳过这两个包 |
+| `CS_MEMBER2_TOKEN` / `CS_MEMBER2_USER_ID` | 第二个会员（test_15） | 取 im_test 的 `IM_TOKEN2` / `IM_USER_ID2` |
+| `CS_RUN_TIMEOUT` | 设为 `1` 才跑 test_14（要等满超时时长） | 关闭 |
+| `CS_SESSION_TIMEOUT_SEC` / `CS_TIMEOUT_SCAN_SEC` | 测试环境 assistant-job 的 `session_timeout`、`timeout_scan_interval`（秒，test_14） | `600` / `30` |
+| `CS_METRICS_URL` | assistant-srv 的 `/metrics`（`PROMETHEUS_PORT` 端口），多个实例逗号分隔（test_14/15/16、压测） | 没有则跳过指标核对 |
+| `CS_ALLOW_LOAD` | 设为 `1` 才允许跑压测脚本（还要 `CS_ALLOW_WRITE=1`） | 关闭 |
+| `CS_LOAD_MEMBERS_FILE` | 压测会员列表，每行「userId token」 | 无 |
 
 敏感值（token、密钥）只放 `.env` 或环境变量，不要写进代码。本地 `internalToken` 只是联调用的占位值。
 
@@ -135,3 +147,29 @@ CS_ALLOW_WRITE=1 .venv/bin/python -m pytest cs_test/tests/test_07_member_flow.py
 - **Windows 上 Kafka 的 .bat 脚本会报“输入行太长”**：改用 `java -cp "libs\*" kafka.Kafka server.properties` 启动。
 - **会员 /cs/v1 和长连接都需要 identify 服务校验 token**，本地没有这套用户体系，所以 test_03、test_05、test_07 只能在测试环境跑（会员配置可直接复用 im_test 的 `IM_*`）。
 - **health 端口 6061 冲突**只是日志告警，不影响 RPC。
+
+## 2026-12-09 补：超时、多会员分配、监控指标、压测
+
+dev 部署 sync-dm-im develop `064985a` 之后（assistant-srv 要设 `PROMETHEUS_PORT`）：
+
+```
+# 两个会员同时进线（.env 里要有 IM_TOKEN2 / IM_USER_ID2；至少两位客服在线且没满、待接入为空）
+CS_ALLOW_WRITE=1 .venv/bin/python -m pytest cs_test/tests/test_15_two_members_assign.py -v
+
+# 监控指标（只读）
+CS_METRICS_URL=http://<assistant-srv>:<PROMETHEUS_PORT>/metrics .venv/bin/python -m pytest cs_test/tests/test_16_metrics.py -v
+
+# 超时自动结束：先把测试环境 assistant-job 的 session_timeout 和 assistant-srv 的 cs.session.timeout 调成一样的短值（例如 1m）
+CS_ALLOW_WRITE=1 CS_RUN_TIMEOUT=1 CS_SESSION_TIMEOUT_SEC=60 CS_TIMEOUT_SCAN_SEC=30 \
+  .venv/bin/python -m pytest cs_test/tests/test_14_timeout_auto_end.py -v
+
+# 压测：members.txt 每行「userId token」，会员数就是同时进线数；不填 --timeout-sec 时最后把这批接待结束掉
+CS_ALLOW_WRITE=1 CS_ALLOW_LOAD=1 .venv/bin/python cs_test/scripts/load_assign.py --members-file members.txt
+CS_ALLOW_WRITE=1 CS_ALLOW_LOAD=1 .venv/bin/python cs_test/scripts/load_assign.py --members-file members.txt --timeout-sec 60
+```
+
+- test_15、压测脚本在 gateway 模式下能代任何客服结束接待来收尾；bi 模式只能结束 `BI_TOKEN` 本人的，其余等超时。
+- 压测输出一段 JSON：ACK 延迟、等待接入时长（p50/p95/max）、分到和待接入的条数、收尾或超时结果、指标变化，
+  以及不变量检查（每个会员只有一条未结束接待、客服不超上限、分到条数、先进先出）。不含 token 和消息内容。
+- 这几条用例和压测脚本都用内存里的假后端（按 assistant-srv 的分配、结束、超时规则模拟）演练过，
+  也故意把假后端的分配规则、超时结束方式改错，确认用例会失败；还没在 dev 跑。
