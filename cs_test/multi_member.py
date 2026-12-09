@@ -33,6 +33,9 @@ def member_from(uid, token):
         return None
     http = CsMemberClient(url, token, uid)
     status, key = http.key()
+    if status == 401:  # 2026-12-09 dev 回归：IM_TOKEN2 过期时只看到 HTTP 401，补上该换哪个变量
+        raise AssertionError(f"会员 {uid} 的登录态失效（/cs/v1/key 返回 HTTP 401）："
+                             "重新登录这个会员，更新 CS_MEMBER2_TOKEN 或 IM_TOKEN2（压测会员则更新列表文件）")
     assert status == 200 and key and key.get("code") == 0, f"会员 {uid} 取 /cs/v1/key 失败: HTTP {status}"
     return {"ws_url": ws_url, "token": token, "uid": int(uid), "key": key, "http": http}
 

@@ -22,13 +22,13 @@
 | 2 | H5 未登录 | A-6 | 服务端 + 客户端 | `test_03_member_auth.py`（/cs/v1 未登录 401） | dev 已跑通（`test_03`，2026-12-05）/ 手工（H5 提示） |
 | 3 | 只打开不建会话 | S-2 | 单元 + 黑盒 | `acceptance_test.go` 的 `TestAcceptNoSessionWithoutSend`；`test_05`：summary 只读，两次调用 readSeq、unread 不变 | 单元已覆盖 / dev 已跑通（`test_05`，2026-12-07） |
 | 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；图片、文件、语音：`test_07` 的 `test_attachment_round_trip`（会员发 → 客服时间线原样解出 → 客服回复 → 会员收到密文、历史类型一致）、`test_member_oversized_attachment_rejected`（超限拒绝 41302 / 40001）；上行帧和密文格式：`test_06`；附件 BMessage 编码和加密规则：`test_08`；超限拦截候选 `biz/send_test.go` | dev 已跑通（文字、图片、文件、语音，`test_07`，2026-12-07；附件消息体未真传对象存储，见 5.8）/ 自动（离线）|
-| 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 升序（契约 R1）、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；客服已读回执 `test_agent_read_receipt_0x7009`（0x7009、summary 的 `peerReadSeq`，2026-12-09 补）；`test_04`：0x7009 帧体和 `peerReadSeq` 的 protoc 参考字节；候选 `assistant-srv/store/query_test.go` | dev 已跑通（`test_05`、`test_07`，2026-12-07）/ 候选单元 / 已读回执还没在 dev 跑 |
+| 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 升序（契约 R1）、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；客服已读回执 `test_agent_read_receipt_0x7009`（0x7009、summary 的 `peerReadSeq`，2026-12-09 补）；`test_04`：0x7009 帧体和 `peerReadSeq` 的 protoc 参考字节；候选 `assistant-srv/store/query_test.go` | dev 已跑通（`test_05`、`test_07`，2026-12-07）/ 候选单元 / 已读回执 dev 已跑通（2026-12-09，见 5.12） |
 | 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写；`test_15`：两个会员同时进线，按开始时的负载算出该分给谁，核对实际分配、不超上限（2026-12-09 补）；压测 `scripts/load_assign.py` | 单元已覆盖 / 自动（本地）/ dev 已核对读接口与状态幂等写（第 5 节）/ `test_15` 和压测还没在 dev 跑 |
 | 12 | 没有转接 | F-3 | 前端单元 | 候选 `sync-bi-web/.../CsConsole/__tests__/logic.test.js` | 候选单元 |
 | 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待）；`test_14`：等满超时，会话记录 endReason=2、结束语、再发进新接待（2026-12-09 补） | 单元已覆盖 / dev 已跑通（`test_07`，13，2026-12-07）/ `test_14` 要在测试环境调短超时后跑，还没跑 |
-| 15、16、22 | 角色判断、绑定、校验 | B-1、B-3 | 黑盒（本地） | `test_01`（未登录、错误密钥拒绝）；`test_02`（配置读取）；`test_11`（昵称和上限校验、编辑后还原、解绑拒绝、昵称 20 字边界 `test_nickname_limit_twenty_chars`）；真正的绑定、解绑成功不做（见 5.11） | 自动（本地，读）/ dev 已跑通（`test_11`，2026-12-08，见 5.11）；20 字边界要等 dev 部署 sync-dm-im `3e704cd` 后跑 |
-| 17、18、30 | 会话记录字段、用户详情跳转、无导出 | B-9、B-11、F-6、F-7 | 黑盒 + 手工 | `test_02`：records 的 sessions 与 total；`test_12`：用户详情「客服会话」条数（B-11），和 records 按同一 userId 的 total 交叉核对；导出与跳转手工 | 自动（本地）/ dev 已核对 records 接口与页面（第 5 节）/ 自动（需环境，`test_12` 要等 dev 部署 B-11 后跑）/ 手工 |
-| 19、20、21 | 解密查看、库内只有密文、附件地址鉴权 | P0-1、S-9、B-12、F-5 | 离线 + 黑盒 + 单元 + 手工 | `test_04`：CsCipher 三字段原样保留；`test_06`：会员密文按 crypto-srv 的步骤解开（已和 Go 实现交叉验证）；`test_07`：客服时间线解出的明文和会员发的一致；附件同样原样解出，下行和历史里的密文不含明文地址、文件密钥；候选 `crypto-srv/handler/cs_stored_test.go` | 自动（离线）/ dev 已跑通（文字和三种附件，`test_07`，2026-12-07）/ 手工（库内密文）。21（附件地址鉴权）：会员侧没有服务端附件接口；BI 侧取上传凭证的接口只给已绑定客服（方案 A，2026-12-08），由 `test_13` 覆盖（非客服 40301、kind 校验、凭证字段和 no-store），还没在 dev 跑，见 F5 |
+| 15、16、22 | 角色判断、绑定、校验 | B-1、B-3 | 黑盒（本地） | `test_01`（未登录、错误密钥拒绝）；`test_02`（配置读取）；`test_11`（昵称和上限校验、编辑后还原、解绑拒绝、昵称 20 字边界 `test_nickname_limit_twenty_chars`）；真正的绑定、解绑成功不做（见 5.11） | 自动（本地，读）/ dev 已跑通（`test_11`，2026-12-08，见 5.11）；20 字边界 dev 已跑通（2026-12-09，见 5.12） |
+| 17、18、30 | 会话记录字段、用户详情跳转、无导出 | B-9、B-11、F-6、F-7 | 黑盒 + 手工 | `test_02`：records 的 sessions 与 total；`test_12`：用户详情「客服会话」条数（B-11），和 records 按同一 userId 的 total 交叉核对；导出与跳转手工 | 自动（本地）/ dev 已核对 records 接口与页面（第 5 节）/ `test_12` dev 已跑通（2026-12-09；「非客服也能查」待配非客服 token，见 5.12）/ 手工 |
+| 19、20、21 | 解密查看、库内只有密文、附件地址鉴权 | P0-1、S-9、B-12、F-5 | 离线 + 黑盒 + 单元 + 手工 | `test_04`：CsCipher 三字段原样保留；`test_06`：会员密文按 crypto-srv 的步骤解开（已和 Go 实现交叉验证）；`test_07`：客服时间线解出的明文和会员发的一致；附件同样原样解出，下行和历史里的密文不含明文地址、文件密钥；候选 `crypto-srv/handler/cs_stored_test.go` | 自动（离线）/ dev 已跑通（文字和三种附件，`test_07`，2026-12-07）/ 手工（库内密文）。21（附件地址鉴权）：会员侧没有服务端附件接口；BI 侧取上传凭证的接口只给已绑定客服（方案 A，2026-12-08），由 `test_13` 覆盖（非客服 40301、kind 校验、凭证字段和 no-store）。2026-12-09 dev：kind 校验、未登录被拒通过；非客服 40301 待配 token、三种凭证返回 50301 跳过（upload 未配，O-1、O-2），见 5.12 和 F5 |
 | 23、35 | 用户端名称、标题、不展示接入记录 | A-2、S-6 | 客户端 | 手工 | 手工 |
 | 24～27 | 工作台布局、版本号、更早接待、只有进行中和待接入 | B-6、S-10、F-3 | 黑盒 + 前端单元 + 手工 | `test_02`：serving、pending、records；候选 `csCenter.test.js`；布局手工 | 自动（本地）/ dev 已核对工作台弹窗与 WS（第 5 节）/ 候选单元 / 手工 |
 | 28、29 | 欢迎语、结束语多语言回退 | B-4、S-2、S-4 | 单元 + 黑盒 | 候选 `assistant-srv/conf` 与 biz；`csCenter/__tests__/mapping.test.js`（需核对回退逻辑）；`test_07` 断言会员收到结束语（sysCode=2） | 候选单元 / dev 已跑通（`test_07`，2026-12-07；dev 需先配置简中结束语，见第 5.6 节） |
@@ -99,6 +99,8 @@
 
 ### 4.1 代码已合 develop，等 dev 部署后验收
 
+> 2026-12-09 dev 回归（5.12）：B-11 和昵称 20 字已跑通，下面这两条验收完成；BI 附件仍等运维配置。
+
 - **用户详情的「客服会话」条数（B-11，验收 18）。**
   - sync-dm-im `3e704cd`（develop `136a7b9`）：assistant-srv 新增 `UserSessionCount`，assistant-gateway 新增 `GET /cs/admin/v1/users/{userId}/session_count`。只要求 BI 登录、不要求是客服，bi-api 现有反代已覆盖。
   - sync-bi-web `7d797aaf`（develop `bffddf93`）：用户详情页读这个接口，失败时显示「-」。
@@ -129,7 +131,7 @@
 - 接待监控指标（S-11，sync-dm-im `46312ca`）：`test_16` 只读核对三个新指标在、待接入数和工作台一致；等待时长、结束次数的增量由 `test_15`、`test_14` 在配了 `CS_METRICS_URL` 时核对。要 dev 部署 `064985a` 并给 assistant-srv 设 `PROMETHEUS_PORT`。
 - 压测（任务清单第 5 阶段「压测分配与自动结束」）：`scripts/load_assign.py` 已写，要一批测试会员的 token（`CS_LOAD_MEMBERS_FILE`），还没在 dev 跑。会员数就是同时进线数，一个会员同一时间只有一条接待。
 - 非客服账号的用例（`test_12` 的「非客服也能查」、`test_13` 的 40301）共用 conftest 的 `non_agent_client`：gateway 模式用没绑定的账号 ID（`CS_NON_AGENT_ADMIN_ID`，缺省 999999999）直接跑；bi 模式要一个非客服账号的 BI 登录 token（`CS_NON_AGENT_BI_TOKEN`），没配就跳过。
-- **客服已读回执（12-08 新增）的用例已写，还没在 dev 跑。** james 的 `c4924d7` 新增下行 0x7009，summary 返回 `peerReadSeq`。从 `d257921` 起，客服正开着会话时服务端不再自动推进已读，改由 BI 显式上报；bi-web 在这种情况下会补报已读（`store/modules/csConsole.js` 收到消息时调 `clearUnread`）。
+- **客服已读回执（12-08 新增）：2026-12-09 dev 已跑通（5.12）。** james 的 `c4924d7` 新增下行 0x7009，summary 返回 `peerReadSeq`。从 `d257921` 起，客服正开着会话时服务端不再自动推进已读，改由 BI 显式上报；bi-web 在这种情况下会补报已读（`store/modules/csConsole.js` 收到消息时调 `clearUnread`）。
   - 2026-12-09 在 `test_07` 末尾补 `test_agent_read_receipt_0x7009`：客服上报已读后，会员收到 0x7009，summary 的 `peerReadSeq` 前移；再报同一位置不前移，3 秒内不再推。
   - `test_04` 补了 0x7009 帧体和 summary 第 10 个字段的参考字节（本机 protoc 33.2 对 sync-dm-im 的 .proto 编出）。`member_codec.py`、`member_ws.py` 末尾补了对应的字段和命令。
   - 要求 dev 的 assistant-srv 和 im-gateway 含 `c4924d7`，没部署时用例失败并给出提示。跑的时候别在 BI 工作台打开这位会员的会话，bi-web 会自动补报已读，0x7009 可能提前到。
@@ -356,3 +358,32 @@
 - 40903（组长不能解绑）：dev 默认组没有组长，`test_leader_blocks_unbind_40903_then_restore` 会跳过。要跑需要 dev 设一个组长且保留（API 无法把组长恢复成 0），同样不做。
 - 组长更换、默认组改名：会改变 dev 的组配置，这里未做。
 - 「最近操作」：没有查询接口。
+
+### 5.12 2026-12-09 dev 全量回归（含 test_14～16）
+
+用户在另一台机器上跑（工作区根 `.env` 由 pytest 自动加载，BI 登录和主会员 token 有效）：**152 通过、13 跳过、1 失败**，耗时 81 秒。
+从通过的用例看，dev 已部署 B-11、昵称 20 字（`3e704cd`）和 0x7009（`c4924d7`）；监控指标（`46312ca`）和 0x7009 门控（`adaf208`）是否已部署这一轮看不出来。报告只列了失败和跳过，下面的「通过」是按排除法得出的。
+
+**通过（这一轮新验收的）**
+
+- `test_12` 用户详情「客服会话」条数：和会话记录按同一 userId 的 total 一致、不存在的用户 0、非法参数 40001、未登录被拒（B-11，验收 18）
+- `test_11` 昵称 20 字边界：20 字能存，21 字（简中、英文）被拒 42203，结束时还原（验收 22）
+- `test_07` 客服已读回执：客服上报已读后会员收到 0x7009，summary 的 `peerReadSeq` 前移，重复上报不再推
+- `test_13` kind 不合法 40001、未登录被拒
+- 其余既有用例（`test_02`～`test_09`、`test_11`）照常通过
+
+**失败 1 条**
+
+- `test_15_two_members_assign`：第二个会员（`IM_USER_ID2` / `IM_TOKEN2`）取 `/cs/v1/key` 返回 HTTP 401，登录态失效，不是分配的问题。主会员正常。`multi_member.member_from` 遇到 401 时的报错已改成直接提示更新哪个变量。
+
+**跳过 13 条**
+
+| 原因 | 条数 | 要补什么 |
+|---|---|---|
+| 没配非客服账号的 BI token（`test_12` 的「非客服也能查」、`test_13` 的 40301） | 2 | 一个没有客服角色的 BI 账号的登录 token，填 `CS_NON_AGENT_BI_TOKEN` |
+| 附件上传凭证返回 50301（`test_13` 的图片、语音、文件） | 3 | 运维配 assistant-gateway 的 `upload` 段和 Cognito 密钥（O-1、O-2） |
+| 没配 `CS_METRICS_URL`（`test_16`） | 4 | assistant-srv 设 `PROMETHEUS_PORT` 后，给出各实例的 `/metrics` 地址 |
+| 超时用例默认不跑（`test_14`） | 1 | 测试环境调短超时后设 `CS_RUN_TIMEOUT=1`、`CS_SESSION_TIMEOUT_SEC` |
+| dev 上本来就不跑：`test_01` 的 gateway 内部密钥校验（走 bi 反代）、`test_11` 的 40903（没有组长）、`test_11` 的真解绑（会解绑测试客服） | 3 | 不处理 |
+
+**还没跑的**：`test_15`（换第二个会员的 token 后重跑）、`test_14`、`test_16`、压测脚本 `scripts/load_assign.py`。
