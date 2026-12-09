@@ -75,7 +75,7 @@ def test_nickname_and_capacity_rejections_change_nothing(super_client, self_agen
     cases = [
         ({"zh-CN": ""}, cap, CODE_AGENT_CONFIG_BAD, "简体中文昵称必填"),
         ({"en": "only-en"}, cap, CODE_AGENT_CONFIG_BAD, "缺简体中文"),
-        ({"zh-CN": "a" * 33}, cap, CODE_AGENT_CONFIG_BAD, "简体中文超过 32 字"),
+        ({"zh-CN": "a" * 33}, cap, CODE_AGENT_CONFIG_BAD, "简体中文 33 字（超上限；20 字边界见文件末尾）"),
         ({"zh-CN": "ok", "fr": "x"}, cap, CODE_PARAM_INVALID, "不支持的语言"),
         ({"zh-CN": "ok"}, 0, CODE_AGENT_CONFIG_BAD, "上限为 0"),
     ]
@@ -237,3 +237,38 @@ def test_client_profile_roundtrip_idempotent(super_client, allow_write):
     assert after["names"] == before["names"] and after["iconUrl"] == before["iconUrl"], "原样回写后名称和图标应不变"
     if after["profileVer"] != before["profileVer"]:
         print(f"[F6] 回写后 profileVer {before['profileVer']} -> {after['profileVer']}（会员侧会重新拉取）")
+
+
+# ── 昵称 20 字边界（sync-dm-im 3e704cd 把服务端上限从 32 改为 20，和需求 B-3、bi-web 一致）──
+
+NICK_20 = "自测昵称" * 5  # 20 个字（按字符数，不按字节）
+NICK_21 = NICK_20 + "长"
+
+
+def test_nickname_limit_twenty_chars(super_client, self_agent_id, allow_write):
+    """简中 20 字能保存，21 字被拒（42203）且不改数据；英文同样按 20 字。结束时还原昵称。
+
+    dev 没部署 3e704cd 时服务端还是 32 字：21 字会被接受，用例失败，但 finally 会把昵称还原。
+    """
+    before = _agent_row(super_client, self_agent_id)
+    orig_nicks = dict(before["nicknames"])
+    orig_cap = before["capacity"]
+    try:
+        nicks20 = dict(orig_nicks)
+        nicks20["zh-CN"] = NICK_20
+        data = _ok(_put_agent(super_client, self_agent_id, nicks20, orig_cap), "简中 20 字")
+        returned = next(r for r in data["agents"] if r["agentId"] == self_agent_id)
+        assert returned["nicknames"].get("zh-CN") == NICK_20, f"20 字应原样保存：{returned['nicknames']}"
+
+        for lang, value in (("zh-CN", NICK_21), ("en", "a" * 21)):
+            nicks21 = dict(nicks20)
+            nicks21[lang] = value
+            r = _put_agent(super_client, self_agent_id, nicks21, orig_cap)
+            assert r.code == CODE_AGENT_CONFIG_BAD, (
+                f"{lang} 21 字应返回 {CODE_AGENT_CONFIG_BAD}，实际 {r!r}（若被接受，多半是服务端还是 32 字上限，未部署 3e704cd）")
+            assert _agent_row(super_client, self_agent_id)["nicknames"] == nicks20, f"{lang} 21 字被拒后昵称不该变"
+    finally:
+        _put_agent(super_client, self_agent_id, orig_nicks, orig_cap)
+    restored = _agent_row(super_client, self_agent_id)
+    assert restored["nicknames"] == orig_nicks, "还原后昵称应和修改前一致"
+    assert restored["capacity"] == orig_cap

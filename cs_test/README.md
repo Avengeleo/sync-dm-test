@@ -26,7 +26,10 @@ cs_test/
     ├── test_06_member_ws_codec.py  # 长连接帧体、TEA、RSA、会员密文、CsWsClient 收发（离线，无需服务）
     ├── test_07_member_flow.py    # 会员 ↔ 客服完整往返（文字、图片、文件、语音）+ 超限拒绝 + 版本门控（测试环境，需 CS_ALLOW_WRITE=1）
     ├── test_08_member_attachment_codec.py  # 附件 BMessage 编码（对照 BI 前端）、附件加密规则、上行帧（离线，无需服务）
-    └── test_10_unit_repos.py     # 调用 go test / node --test（单元，需 CS_RUN_UNIT=1）
+    ├── test_09_bi_reconnect.py   # 工作台 WS 断线重连后按 seq 补齐（测试环境，需 CS_ALLOW_WRITE=1）
+    ├── test_10_unit_repos.py     # 调用 go test / node --test（单元，需 CS_RUN_UNIT=1）
+    ├── test_11_config_writes.py  # 客服配置写操作：昵称（含 20 字边界）、解绑守卫、文案、会员侧名称图标，写后还原（需 CS_ALLOW_WRITE=1）
+    └── test_12_user_session_count.py  # 用户详情「客服会话」条数（B-11），和会话记录 total 交叉核对（黑盒，只读）
 ```
 
 ## 成功码
