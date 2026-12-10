@@ -18,6 +18,11 @@ group-job 给发送者的其他端推了两遍——dealMsgOwner 推一遍,普�
 所以 A 的另一端每条消息恒收 2 次,拿它计数分不清是去重失效还是这个老问题。
 B 只走普通成员循环,每条 1 次。
 
+在线用例先发探针、等收方在线收到再开始(2026-12-10 第二次实测踩到):
+group-job 判断成员在不在线看的是进程内缓存,靠登录/断开事件异步更新
+(im-common mem_cache/user/monitor)。收方刚登录就发的群消息可能被当成离线处理,
+收方收到 0 次、改进离线表。探针消息只用来确认在线,不参与计数。
+
 部署前跑:1、2、4 应失败(B 收到/拉到 3 份),3 通过。
 部署 dm-im group-srv 后:1–4 通过,5 为 xfailed(group-job 修好后会变 XPASS)。
 
@@ -49,6 +54,8 @@ DELIVER_WINDOW = 8     # 观察在线下行的窗口:正常 1~2 秒到,重复下
 OFFLINE_WAIT = 8       # 离线用例:发完先等 group-job 处理完再拉
 OFFLINE_SETTLE = 6     # 首次拉到后再继续拉一会儿,把晚到的重复行也算上
 OFFLINE_TIMEOUT = 45
+PROBE_ATTEMPTS = 5     # 探针最多发几条
+PROBE_WAIT = 3         # 每条探针等收方多久
 
 
 @pytest.fixture
@@ -60,8 +67,9 @@ def group_id(im_config):
 
 
 @pytest.fixture
-def member_b(im_config):
-    """第二账号 B 的在线连接(App 端,clientType=0),作在线收方。B 须是 IM_GROUP_ID 的成员。"""
+def member_b(im_config, logged_in_client, group_id):
+    """第二账号 B 的在线连接(App 端,clientType=0),作在线收方。B 须是 IM_GROUP_ID 的成员。
+    登录后先等 group-job 把 B 当成在线(见 _wait_online)再交给用例。"""
     uid2, tok2 = im_config.get("user_id2"), im_config.get("token2")
     if not uid2 or not tok2:
         pytest.skip("未配置 IM_USER_ID2 / IM_TOKEN2(第二账号 B),跳过")
@@ -75,6 +83,11 @@ def member_b(im_config):
     if err != NON_ERR:
         b.close()
         pytest.skip(f"B({uid2}) 登录失败 nErr=0x{err:04x}(多半是 IM_TOKEN2 过期)")
+    try:
+        _wait_online(logged_in_client, b, group_id)
+    except BaseException:
+        b.close()
+        raise
     yield b
     b.close()
 
@@ -128,6 +141,39 @@ def _count_delivers(client, msg_ids, window=DELIVER_WINDOW):
         if d["msg_id"] in counts:
             counts[d["msg_id"]] += 1
     return counts
+
+
+def _wait_any_deliver(client, msg_ids, timeout):
+    """等 msg_ids 里任意一条的群下行,收到返回 True,超时返回 False。"""
+    deadline = time.time() + timeout
+    while True:
+        remain = deadline - time.time()
+        if remain < 0.2:
+            return False
+        try:
+            body = client.recv_deliver(GROUP_DELIVER, timeout=remain)
+        except TimeoutError:
+            return False
+        if proto_min.parse_group_deliver(body)["msg_id"] in msg_ids:
+            return True
+
+
+def _wait_online(sender, receiver, group_id):
+    """发探针消息,直到 receiver 在线收到其中一条,确认 group-job 已经把它当成在线。
+
+    group-job 的成员在线状态靠登录/断开事件异步更新,receiver 刚登录就发的群消息
+    可能被当成离线处理(receiver 收到 0 次)。探针的 ACK 在这里收掉,不影响用例计数。"""
+    probes = set()
+    for _ in range(PROBE_ATTEMPTS):
+        probe = uuid.uuid4().hex
+        probes.add(probe)
+        _send_frames(sender, group_id, probe, _text("probe"), 1)
+        acks = _collect_acks(sender, 1)
+        assert acks and acks[0]["errcode"] == NON_ERR, f"探针发送失败:{acks}"
+        if _wait_any_deliver(receiver, probes, PROBE_WAIT):
+            return
+    pytest.fail(f"发了 {PROBE_ATTEMPTS} 条探针,收方 {receiver.user_id} 一条都没在线收到"
+                f"(不在 IM_GROUP_ID 群里?)")
 
 
 def _count_offline_rows(http_b, group_id, msg_id):
@@ -235,6 +281,7 @@ def test_dup_frames_stored_once_offline(logged_in_client, offline_http_b, group_
 def test_sender_other_end_delivered_once(logged_in_client, receiver_client, group_id):
     """发送者 A 的另一端(同账号第二条连接)每条消息只应收到 1 次。"""
     a, b = logged_in_client, receiver_client
+    _wait_online(a, b, group_id)
     msg_id = uuid.uuid4().hex
     print(f"\n[dedup] msgId={msg_id}")
 
