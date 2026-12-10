@@ -6,19 +6,28 @@ group-srv 每帧都写 Kafka,group-job 处理 3 遍,离线成员收到 3 次推�
 重复帧不再投递,直接回首次 sendtime 的成功 ACK;投递失败会删标记,允许重发。
 
 用例(都会往 IM_GROUP_ID 真实群发 [selftest] 文本,别用生产大群):
-  1. 同一 msgId 连发 3 帧 → 3 个 ACK 都成功且 sendtime 相同;另一端只收到 1 次下行
-  2. 先正常发一条,过几秒用同一 msgId 重发 → ACK 成功、sendtime 不变;另一端不再收到
-  3. 回归:连发 3 条不同 msgId → 3 条都正常投递(去重不能误伤)
+  1. 同一 msgId 连发 3 帧 → 3 个 ACK 都成功且 sendtime 相同;在线成员 B 只收到 1 次下行
+  2. 先正常发一条,过几秒用同一 msgId 重发 → ACK 成功、sendtime 不变;B 不再收到
+  3. 回归:连发 3 条不同 msgId → B 每条都收到 1 次(去重不能误伤)
   4. 离线:同一 msgId 连发 3 帧 → 离线成员 B 只拉到 1 份(修复前是 3 份)
+  5. 发送者 A 自己的另一端每条只该收到 1 次——目前收到 2 次,是 group-job 的老问题,标 xfail
 
-部署前跑:1、2、4 应失败(B 收到/拉到 3 份),3 通过——可用来确认用例本身有效。
-部署 dm-im group-srv 后跑:4 条全过。
+为什么在线收方用第二账号 B,不用 A 的另一端(2026-12-10 dev 实测踩到):
+group-job 给发送者的其他端推了两遍——dealMsgOwner 推一遍,普通成员循环又推一遍
+(group_job.go,2025-08 e0c1694 起;之前 dealMsgOwner 收的是切片值,追加不生效)。
+所以 A 的另一端每条消息恒收 2 次,拿它计数分不清是去重失效还是这个老问题。
+B 只走普通成员循环,每条 1 次。
+
+部署前跑:1、2、4 应失败(B 收到/拉到 3 份),3 通过。
+部署 dm-im group-srv 后:1–4 通过,5 为 xfailed(group-job 修好后会变 XPASS)。
 
 需要的 .env:
-  IM_WS_URL / IM_USER_ID / IM_TOKEN       发送端 A(clientType=IM_CLIENT_TYPE,默认 2=Web)
-  IM_CLIENT_TYPE_B                        A 账号第二条连接的端类型,须 ≠ IM_CLIENT_TYPE(默认 0=App)
-  IM_GROUP_ID                             A 所在的测试群
-  IM_HTTP_BASE_URL + IM_USER_ID2/IM_TOKEN2  用例 4:第二账号 B(同群成员,跑时不要在线)
+  IM_WS_URL / IM_USER_ID / IM_TOKEN   发送端 A(clientType=IM_CLIENT_TYPE,默认 2=Web)
+  IM_GROUP_ID                         A、B 都在的测试群
+  IM_USER_ID2 / IM_TOKEN2             第二账号 B:用例 1–3 在线收(App 端)、用例 4 离线拉。
+                                      token 过期时 1–3 会因登录失败 skip、4 报 HTTP 401
+  IM_HTTP_BASE_URL                    用例 4 离线拉取
+  IM_CLIENT_TYPE_B                    用例 5:A 账号第二条连接的端类型,须 ≠ IM_CLIENT_TYPE(默认 0=App)
 
 运行:pytest im_test/tests/test_18_group_msg_dedup.py -v -s
 
@@ -32,11 +41,11 @@ import uuid
 import pytest
 
 from im_test import proto_min
-from im_test.client import NON_ERR, GROUP_CHAT, GROUP_CHAT_ACK, GROUP_DELIVER
+from im_test.client import ImWsClient, NON_ERR, GROUP_CHAT, GROUP_CHAT_ACK, GROUP_DELIVER
 
 BURST = 3              # 生产现场是 3 帧
 ACK_TIMEOUT = 10       # 收齐 ACK 的总等待
-DELIVER_WINDOW = 8     # 观察另一端下行的窗口:正常 1~2 秒到,重复下行也在这之内
+DELIVER_WINDOW = 8     # 观察在线下行的窗口:正常 1~2 秒到,重复下行也在这之内
 OFFLINE_WAIT = 8       # 离线用例:发完先等 group-job 处理完再拉
 OFFLINE_SETTLE = 6     # 首次拉到后再继续拉一会儿,把晚到的重复行也算上
 OFFLINE_TIMEOUT = 45
@@ -48,6 +57,26 @@ def group_id(im_config):
     if not gid:
         pytest.skip("未配置 IM_GROUP_ID,跳过群消息去重用例")
     return int(gid)
+
+
+@pytest.fixture
+def member_b(im_config):
+    """第二账号 B 的在线连接(App 端,clientType=0),作在线收方。B 须是 IM_GROUP_ID 的成员。"""
+    uid2, tok2 = im_config.get("user_id2"), im_config.get("token2")
+    if not uid2 or not tok2:
+        pytest.skip("未配置 IM_USER_ID2 / IM_TOKEN2(第二账号 B),跳过")
+    b = ImWsClient(im_config["url"], uid2, tok2, 0, im_config["timeout"],
+                   app_version=im_config["new_app_version"])
+    try:
+        b.connect()
+    except Exception as e:
+        pytest.skip(f"B({uid2}) WebSocket 连接失败:{e}")
+    err = b.login()
+    if err != NON_ERR:
+        b.close()
+        pytest.skip(f"B({uid2}) 登录失败 nErr=0x{err:04x}(多半是 IM_TOKEN2 过期)")
+    yield b
+    b.close()
 
 
 def _text(tag):
@@ -112,7 +141,7 @@ def _count_offline_rows(http_b, group_id, msg_id):
     deadline = time.time() + OFFLINE_TIMEOUT
     while time.time() < deadline:
         code, rows = http_b.group_pull(group_id, client_type="0", limit=50)
-        assert code == 200, f"群离线拉取 HTTP {code}(鉴权/域名?)"
+        assert code == 200, f"群离线拉取 HTTP {code}(401 多半是 IM_TOKEN2 过期)"
         n = sum(1 for r in rows if r["msg_id"] == msg_id)
         if n and total == 0:
             deadline = min(deadline, time.time() + OFFLINE_SETTLE)
@@ -122,9 +151,9 @@ def _count_offline_rows(http_b, group_id, msg_id):
 
 
 @pytest.mark.write
-def test_dup_frames_delivered_once(logged_in_client, receiver_client, group_id):
-    """同一 msgId 连发 3 帧:3 个 ACK 都成功且 sendtime 相同,另一端只收到 1 次下行。"""
-    a, b = logged_in_client, receiver_client
+def test_dup_frames_delivered_once(logged_in_client, member_b, group_id):
+    """同一 msgId 连发 3 帧:3 个 ACK 都成功且 sendtime 相同,在线成员 B 只收到 1 次下行。"""
+    a, b = logged_in_client, member_b
     msg_id = uuid.uuid4().hex
     print(f"\n[dedup] msgId={msg_id}")
 
@@ -140,14 +169,14 @@ def test_dup_frames_delivered_once(logged_in_client, receiver_client, group_id):
 
     counts = _count_delivers(b, [msg_id])
     assert counts[msg_id] == 1, (
-        f"另一端应只收到 1 次下行,实际 {counts[msg_id]} 次"
-        f"(3 次 = group-srv 去重没生效,确认 dev 已发 develop 版 group-srv)")
+        f"B 应只收到 1 次下行,实际 {counts[msg_id]} 次"
+        f"(0 = B 不在群里;3 = group-srv 去重没生效,确认 dev 已发 develop 版 group-srv)")
 
 
 @pytest.mark.write
-def test_resend_same_msgid_not_redelivered(logged_in_client, receiver_client, group_id):
+def test_resend_same_msgid_not_redelivered(logged_in_client, member_b, group_id):
     """正常发一条,几秒后用同一 msgId 重发(模拟 ACK 丢了客户端重发):ACK 成功、sendtime 不变,不再投递。"""
-    a, b = logged_in_client, receiver_client
+    a, b = logged_in_client, member_b
     msg_id = uuid.uuid4().hex
     content = _text("resend")
     print(f"\n[dedup] msgId={msg_id}")
@@ -155,7 +184,7 @@ def test_resend_same_msgid_not_redelivered(logged_in_client, receiver_client, gr
     _send_frames(a, group_id, msg_id, content, 1)
     first = _collect_acks(a, 1)
     assert first and first[0]["errcode"] == NON_ERR, f"首次发送应成功,实际 {first}"
-    assert _count_delivers(b, [msg_id])[msg_id] == 1, "首次发送另一端应收到 1 次下行"
+    assert _count_delivers(b, [msg_id])[msg_id] == 1, "首次发送 B 应收到 1 次下行"
 
     _send_frames(a, group_id, msg_id, content, 1)
     again = _collect_acks(a, 1)
@@ -166,9 +195,9 @@ def test_resend_same_msgid_not_redelivered(logged_in_client, receiver_client, gr
 
 
 @pytest.mark.write
-def test_distinct_msgids_all_delivered(logged_in_client, receiver_client, group_id):
-    """回归:连发 3 条不同 msgId,都要正常投递,去重不能误伤。"""
-    a, b = logged_in_client, receiver_client
+def test_distinct_msgids_all_delivered(logged_in_client, member_b, group_id):
+    """回归:连发 3 条不同 msgId,B 每条都收到 1 次,去重不能误伤。"""
+    a, b = logged_in_client, member_b
     msg_ids = [uuid.uuid4().hex for _ in range(BURST)]
     for mid in msg_ids:
         _send_frames(a, group_id, mid, _text("distinct"), 1)
@@ -179,7 +208,7 @@ def test_distinct_msgids_all_delivered(logged_in_client, receiver_client, group_
     assert {ack["msg_id"] for ack in acks} == set(msg_ids), "每条消息各有一个 ACK"
 
     counts = _count_delivers(b, msg_ids)
-    assert all(c == 1 for c in counts.values()), f"每条消息另一端都应收到 1 次:{counts}"
+    assert all(c == 1 for c in counts.values()), f"每条消息 B 都应收到 1 次:{counts}"
 
 
 @pytest.mark.write
@@ -197,3 +226,21 @@ def test_dup_frames_stored_once_offline(logged_in_client, offline_http_b, group_
     assert n == 1, (
         f"B 应只拉到 1 份,实际 {n} 份"
         f"(0 = B 不是群成员/当前在线/落库慢;3 = group-srv 去重没生效)")
+
+
+@pytest.mark.write
+@pytest.mark.xfail(strict=False, reason=(
+    "group-job 老问题:发送者的其他端被推两遍(dealMsgOwner + 普通成员循环,2025-08 e0c1694 起)。"
+    "与本次去重无关;group-job 修好后本用例会变 XPASS"))
+def test_sender_other_end_delivered_once(logged_in_client, receiver_client, group_id):
+    """发送者 A 的另一端(同账号第二条连接)每条消息只应收到 1 次。"""
+    a, b = logged_in_client, receiver_client
+    msg_id = uuid.uuid4().hex
+    print(f"\n[dedup] msgId={msg_id}")
+
+    _send_frames(a, group_id, msg_id, _text("owner"), 1)
+    acks = _collect_acks(a, 1)
+    assert acks and acks[0]["errcode"] == NON_ERR, f"发送应成功:{acks}"
+
+    n = _count_delivers(b, [msg_id])[msg_id]
+    assert n == 1, f"A 的另一端应只收到 1 次下行,实际 {n} 次"
