@@ -74,7 +74,7 @@
 
 ### F6 客服配置（对应 15、16、22、28、29）
 - 步骤：绑定客服（只能选没有客服角色的账号）→ 编辑五语种昵称 → 解绑前校验无进行中接待 → 改欢迎语、结束语 → 查看最近操作
-- 状态：读配置已自动（`test_02`，本地）。写操作由 `test_11_config_writes.py` 覆盖（2026-12-08，见 5.11）：昵称和上限的校验拒绝、昵称编辑后还原、解绑拒绝 40902 已跑通（有进行中会话时，`test_unbind_blocked_while_serving_40902`），40903 待定（需要组长状态，见 5.11）、不存在的客服、欢迎语和结束语校验、会员侧名称和图标校验、原样回写幂等。真正的绑定、解绑成功和 40903 保持跳过，F6 以现有覆盖收尾（决定见 5.11）。「最近操作」缺查询接口，现在无法验收（见第 4 节）
+- 状态：读配置已自动（`test_02`，本地）。写操作由 `test_11_config_writes.py` 覆盖（2026-12-08，见 5.11）：昵称和上限的校验拒绝、昵称编辑后还原、解绑拒绝 40902 已跑通（有进行中会话时，`test_unbind_blocked_while_serving_40902`），40903 待定（需要组长状态，见 5.11）、不存在的客服、欢迎语和结束语校验、会员侧名称和图标校验、原样回写幂等。真正的绑定、解绑成功和 40903 保持跳过，F6 以现有覆盖收尾（决定见 5.11）。「最近操作」缺查询接口，现在无法验收（见第 4 节）。2026-12-10：接口已补（sync-dm-im `0c91258`），用例 `test_17_config_oplogs.py`，见 5.13
 - 2026-12-09 新增 `test_nickname_limit_twenty_chars`：简中 20 字能保存，21 字（简中、英文各一次）被拒 42203 且不改数据，结束时还原昵称。要等 dev 部署 sync-dm-im `3e704cd`（服务端昵称上限 32 → 20）后才会通过；没部署时 21 字会被接受、用例失败，但会在 `finally` 里还原
 
 ## 3. 单元自测清单（由 `test_10_unit_repos.py` 调用）
@@ -114,7 +114,7 @@
 
 ### 4.2 功能没做完或口径未定
 
-- **「最近操作」没有查询接口（B-10）。** assistant-srv 会写操作日志：分配、结束（含超时）、改文案、上下线、绑定和解绑都有写入。但没有查询 RPC，assistant-gateway 没有对应路由，bi-web 也没接（`csCenter/source/index.js` 里有注释说明）。F6 的最后一步现在无法验收。
+- ~~**「最近操作」没有查询接口（B-10）。**~~ 2026-12-09 已补：assistant-srv `Oplogs` RPC、assistant-gateway `GET /config/oplogs`（sync-dm-im `0c91258`），bi-web 客服配置页已接（`7b90c99f`）；用例见 5.13。以下是补之前的情况：assistant-srv 会写操作日志：分配、结束（含超时）、改文案、上下线、绑定和解绑都有写入。但没有查询 RPC，assistant-gateway 没有对应路由，bi-web 也没接（`csCenter/source/index.js` 里有注释说明）。F6 的最后一步现在无法验收。
 - **会话记录不能按昵称筛选。** B-9 的筛选项写的是「用户」，现在只能填用户 ID 或金刚号（金刚号先换成 ID），不能按昵称。要不要支持昵称以原型为准，验收 17 之前确认。
 
 ### 4.3 上线前要处理
@@ -412,3 +412,22 @@ assistant-srv 按需求 v1.9 验收 10 改了：名下还有进行中会话时�
 服务端还是旧版本时会进申请离线，用例失败并在收尾时点回在线，不让测试客服停在申请离线。
 
 待跑：dev 部署 assistant-srv 新版本后跑 `test_07`。
+
+### 5.13 2026-12-10 补用例：客服配置「最近操作」（B-10）
+
+接口是 2026-12-09 补的（sync-dm-im `0c91258`，develop `d1b5d84`）：`GET /cs/admin/v1/config/oplogs?limit=N`，按时间倒序，
+不传或 0 取 50 条、最多 200 条，只给超级管理员。新增 `tests/test_17_config_oplogs.py`：
+
+| 用例 | 断言 | 需要 |
+|---|---|---|
+| `test_oplogs_default_list` | 最多 50 条；每条 id（24 位十六进制）、opType 1～13、operatorType 1～3（系统操作 operatorId 为 0）、targetType 1～5、createTime 毫秒；分配和结束的 detail 带 sessionId；detail 里没有 body、content、text 等正文字段；按 createTime 倒序，id 不重复 | 只读；没有日志时跳过 |
+| `test_oplogs_limit` ×3 | limit=1 最多 1 条，limit=0 按 50，limit=500 最多 200 | 只读 |
+| `test_oplogs_bad_limit_rejected` ×3 | limit 为 -1、abc、99999999999 返回 40001 | 只读 |
+| `test_oplogs_without_auth_rejected` | 不带鉴权被拒 | 只读 |
+| `test_oplogs_requires_super_admin` | 非超级管理员 40305 | bi 模式要 `CS_NON_AGENT_BI_TOKEN` |
+| `test_nickname_edit_shows_in_oplogs` | 改英文昵称再还原后，最近 50 条里有两条 opType 8：管理员操作（bi 模式下操作人就是 `BI_TOKEN` 的账号）、targetType 2、targetId 为当前客服；还原那条排在前面；from、to 和改前改后一致 | `CS_ALLOW_WRITE=1` |
+
+本地验证（2026-12-10）：用假 assistant-gateway（gateway 模式）跑，10 条全部通过。再把假后端分别改成正序返回、不校验超级管理员、
+detail 带正文、改昵称不写日志、改昵称记成客服本人操作，用例都会失败。上限 200 只能核对「不超过」，记录不到 200 条时看不出截断。
+
+待跑：dev 部署含 `0c91258` 的 develop 后跑（只读 + `CS_ALLOW_WRITE=1`）。

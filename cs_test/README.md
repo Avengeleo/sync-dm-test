@@ -36,7 +36,8 @@ cs_test/
     ├── test_13_bi_upload_credentials.py  # BI 客服取附件直传凭证（B-12，方案 A）：40001、40301、字段和 no-store，不打印密钥（黑盒，只读）
     ├── test_14_timeout_auto_end.py   # 超时自动结束（F3，验收 13、14）：要等满超时时长，CS_RUN_TIMEOUT=1 才跑
     ├── test_15_two_members_assign.py # 两个会员同时进线，按负载分给客服（验收 7～9；要两个会员、两位在线客服）
-    └── test_16_metrics.py            # assistant-srv 接待监控指标（S-11）：指标在、待接入数和工作台一致（CS_METRICS_URL）
+    ├── test_16_metrics.py            # assistant-srv 接待监控指标（S-11）：指标在、待接入数和工作台一致（CS_METRICS_URL）
+    └── test_17_config_oplogs.py      # 客服配置「最近操作」（B-10）：字段、倒序、limit、40001、40305；写用例改昵称再还原后能查到两条记录
 ```
 
 ## 成功码
@@ -179,3 +180,19 @@ CS_ALLOW_WRITE=1 CS_ALLOW_LOAD=1 .venv/bin/python cs_test/scripts/load_assign.py
   以及不变量检查（每个会员只有一条未结束接待、客服不超上限、分到条数、先进先出）。不含 token 和消息内容。
 - 这几条用例和压测脚本都用内存里的假后端（按 assistant-srv 的分配、结束、超时规则模拟）演练过，
   也故意把假后端的分配规则、超时结束方式改错，确认用例会失败；还没在 dev 跑。
+
+## 2026-12-10 补：客服配置「最近操作」（B-10）
+
+dev 部署 sync-dm-im develop `d1b5d84` 或之后（含 `0c91258`）：
+
+```
+# 只读：字段和取值范围、按时间倒序、limit、非法 limit 40001、未登录被拒、非超级管理员 40305
+.venv/bin/python -m pytest cs_test/tests/test_17_config_oplogs.py -v
+
+# 加写用例：改当前客服的英文昵称再还原，最近操作里应多出两条「修改昵称或上限」
+CS_ALLOW_WRITE=1 .venv/bin/python -m pytest cs_test/tests/test_17_config_oplogs.py -v
+```
+
+- 超级管理员：gateway 模式用 `CS_SUPER_ADMIN_ID`（缺省同 `CS_ADMIN_ID`）；bi 模式 `BI_TOKEN` 的账号要是超级管理员。
+- 40305 用例在 bi 模式借用 `CS_NON_AGENT_BI_TOKEN`，没配或这个账号恰好是超级管理员时跳过。
+- 该环境还没有任何操作日志时，`test_oplogs_default_list` 跳过；先跑一次写用例再跑。

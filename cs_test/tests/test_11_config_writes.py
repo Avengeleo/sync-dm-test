@@ -11,7 +11,7 @@
 
 不覆盖：
 - 真正的绑定、解绑成功：会改变 dev 的客服名单，需要专门的测试账号。
-- 「最近操作」：没有查询接口（CASES.md 第 4 节）。
+- 「最近操作」：见 test_17_config_oplogs.py（B-10，2026-12-10 补）。
 - 组长更换、默认组改名：会改变 dev 的组配置，这里只读。
 
 需要：CS_ALLOW_WRITE=1，超级管理员身份（gateway 模式下用 super_client，bi 模式下 bi_client 即可）。
