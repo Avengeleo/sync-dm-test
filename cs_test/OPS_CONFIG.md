@@ -131,7 +131,7 @@ cs:
   drain:
     batch: 50
   dispatch:
-    mode: inline               # develop 先用 inline；确认 topic 和消费组正常后再切 kafka
+    mode: kafka                # 2026-12-11 定：直接用 kafka，不先用 inline；不写这一项时代码默认是 inline，必须写上
     max_attempts: 3
     retry_interval: 200ms
     tip_repair_after: 30s
@@ -352,4 +352,4 @@ AssistantGatewayCfg:
 3. 三个新服务的 Jenkins 任务、ECR 仓库、EKS 部署由谁建。
 4. 「客服中心」菜单和「客服」角色：DEV 已配好，stg、生产由谁在 Archery 上执行 bi-api 的 `docs/sql/2026-12-07-cs-center-menu.sql`（任务 B-1，见 4.6）。develop 自测不受影响。
 5. 自测网络：会员侧用例（test_03、05、07）要连测试环境的 http-gateway 和 im-gateway。如果跑用例的机器访问这些域名被 Cloudflare 拦截，需要加白名单或走 VPN（2026-12-04 从开发 Mac 访问 bi-admin 域名是通的）。
-6. 生产环境的开关和告警（`dispatch.mode` 灰度、`/metrics` 抓取、待接入堆积、drain 失败、下行投递失败告警）不在这次 develop 自测范围内，上线前另行配置。
+6. 生产环境的监控和告警（`/metrics` 抓取、待接入堆积、drain 失败、下行投递失败告警）不在这次 develop 自测范围内，上线前另行配置。
