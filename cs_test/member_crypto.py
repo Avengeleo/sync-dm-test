@@ -267,6 +267,7 @@ def attachment_bmessage(kind, url, tea_key, md5, size_bytes, thumb_url="", thumb
     没有用到的字段不放（图片没有 fielName，语音没有 width 等）。
     地址照单聊（2026-12-11，H5 SDK）写 content，同时写 url（私人助理 iOS 按 url 取），和 BI 前端一致。
     视频封面内嵌在 thumbData，整体加密。
+    语音照单聊（2026-12-11）：Ogg Speex、duration 毫秒、整体加密写 fileEncryptType 3，和 BI 前端一致。
     """
     kb = -(-int(size_bytes) // 1024)
     common = {"logicType": LOGIC_TYPE_ASSISTANT, "url": url, "content": url, "teaKey": bytes(tea_key), "MD5": md5,
@@ -279,7 +280,8 @@ def attachment_bmessage(kind, url, tea_key, md5, size_bytes, thumb_url="", thumb
         return {**common, "contentType": BM_CONTENT_TYPE["file"], "fielName": name,
                 "fileEncryptType": FILE_ENCRYPT_SIMPLE}
     if kind == "voice":
-        return {**common, "contentType": BM_CONTENT_TYPE["voice"], "duration": duration}
+        return {**common, "contentType": BM_CONTENT_TYPE["voice"], "duration": duration,
+                "fileEncryptType": FILE_ENCRYPT_WHOLE}
     if kind == "video":
         return {**common, "contentType": BM_CONTENT_TYPE["video"], "thumbData": bytes(thumb_data),
                 "duration": duration, "width": width, "height": height, "fileEncryptType": FILE_ENCRYPT_WHOLE}
@@ -295,7 +297,7 @@ def sample_attachment(kind, thumb_bytes=0, rand=os.urandom):
     samples = {
         "image": dict(size=48 * 1024, extension="jpg", width=640, height=480),
         "file": dict(size=200 * 1024, extension="pdf", name="cs-selftest-合同.pdf"),
-        "voice": dict(size=30 * 1024, extension="mp3", duration=7),
+        "voice": dict(size=30 * 1024, extension="ogg", duration=7000),
         "video": dict(size=64 * 1024, extension="mp4", width=1280, height=720, duration=75),
     }
     s = samples[kind]

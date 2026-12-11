@@ -9,6 +9,7 @@
 - 会员发附件的上行帧：contentType 是 CsMsgType（文件为 3、视频为 5），明文 BMessage 里文件的 contentType 是 11、视频是 3。
 - 2026-12-11 照单聊（H5 SDK k2-im 0.3.1）：附件地址 content、url 都写；文件 fileEncryptType 2（只加密文件头）、视频 3（整体）；
   内嵌缩略图 thumbData 是明文。视频 2026-12-11 放开，BI 也能发。
+- 语音 2026-12-11 照单聊：Ogg Speex（extension ogg）、duration 毫秒、整体加密 fileEncryptType 3，BI 也能发。
 
 对应验收：4、5（图片、文件、语音收发）、19、20（正文只有密文）。
 """
@@ -65,10 +66,10 @@ VECTORS = [
     ),
     (
         "voice",
-        dict(contentType=4, logicType=1, url=_url("voice"), content=_url("voice"), duration=7, fileLength=30, MD5=_MD5,
-             teaKey=_KEY, extension="mp3"),
-        "CAQSJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC92b2ljZS9hYmMYB0geUiBkNDFkOGNkOThmMDBiMjA0ZTk4MDA5OThlY2Y4"
-        "NDI3ZWolaHR0cHM6Ly9jcy1zZWxmdGVzdC5pbnZhbGlkL3ZvaWNlL2FiY6ABAboBEAABAgMEBQYHCAkKCwwNDg/iAQNtcDM=",
+        dict(contentType=4, logicType=1, url=_url("voice"), content=_url("voice"), duration=7000, fileLength=30,
+             MD5=_MD5, teaKey=_KEY, fileEncryptType=3, extension="ogg"),
+        "CAQSJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC92b2ljZS9hYmMY2DZIHlIgZDQxZDhjZDk4ZjAwYjIwNGU5ODAwOTk4ZWNm"
+        "ODQyN2VqJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC92b2ljZS9hYmOgAQG6ARAAAQIDBAUGBwgJCgsMDQ4PwAED4gEDb2dn",
     ),
     (
         "video",
@@ -136,7 +137,8 @@ def test_sample_attachment_fields(kind):
         assert bm["width"] and bm["height"] and bm["duration"] == 75 and len(bm["thumbData"]) == 32 * 1024
         assert bm["fileEncryptType"] == 3, "视频整体加密，fileEncryptType 3"
     else:
-        assert bm["duration"] == 7
+        assert bm["duration"] == 7000, "语音时长照单聊写毫秒"
+        assert bm["extension"] == "ogg" and bm["fileEncryptType"] == 3, "Ogg Speex 整体加密"
     # 编码再解码，字段原样
     back = decode("BMessage", encode("BMessage", bm))
     for k, v in bm.items():

@@ -143,7 +143,7 @@
 - ~~**有进行中会话时点离线。**~~ 已定（2026-12-09）：按需求 v1.9 验收 10 改为被拒（40901），状态保持在线。黑盒用例 `test_07::test_offline_rejected_while_serving`，单元 `acceptance_test.go` 的 `TestAcceptOfflineRules`。
 - **自动结束时长。** 原型里可以在后台设置，包括「永不结束」；现在只能改配置文件 `cs.session.timeout`，没有接口。
 - ~~**视频。**~~ 已补（2026-12-09）：BI 显示会员发来的视频（封面、时长、大小），点开下载解密后播放，也能保存。2026-12-11 起 BI 也能发视频，用例见 5.14。
-- **语音格式。** BI 浏览器录音是 webm/opus，单聊语音是 Speex，和 App 播放能否互通要定。
+- **语音格式。** BI 浏览器录音是 webm/opus，单聊语音是 Speex，和 App 播放能否互通要定。（2026-12-11 已定：BI 用 IM SDK 录成 Ogg Speex，照单聊，见 5.15）
 
 ### 4.6 已解决（保留备查）
 
@@ -456,3 +456,20 @@ detail 带正文、改昵称不写日志、改昵称记成客服本人操作，�
 文件 `fileEncryptType` 1 → 2（1 在单聊是「不加密」），内嵌缩略图 `thumbData` 改明文，附件地址 `content`、`url` 都写。
 `member_codec.BM_CONTENT_TYPE`、`FILE_ENCRYPT_SIMPLE`、`member_crypto.attachment_bmessage` 跟着改；`test_08` 的参考向量用 bi-web
 重新编出（加了 `content`，文件改 11、2），断言同步。服务端不看这些值，`test_07` 往返只核对原样透传。
+
+### 5.15 2026-12-11 补用例：BI 发语音（照单聊）
+
+需求：BI 客服回复语音，会员 App、H5 能放；BI 能放会员发来的 Speex。格式照单聊（james 方案 Q34，H5 SDK `k2-im` 0.3.1）：
+16 kHz 单声道 Ogg Speex，`extension` 写 `ogg`，`duration` 写**毫秒**，整体 TEA 加密、`fileEncryptType` 3，地址 `content`、`url` 都写。
+bi-web 用 IM SDK 录音、编码、解码（`feature/personal_assistant_new`）。
+
+| 用例 | 语音的断言 | 需要 |
+|---|---|---|
+| `test_08` 参考向量 | 语音 BMessage（7000 毫秒、ogg、`fileEncryptType` 3）和 bi-web `bmessage.js` 逐字节一致 | 离线 |
+| `test_08::test_sample_attachment_fields[voice]` | 自测样例语音时长毫秒、扩展名 ogg、`fileEncryptType` 3 | 离线 |
+| `test_07::test_attachment_round_trip[voice]` | 样例改成毫秒和 ogg 后往返仍原样透传（服务端不看这些值） | dev |
+
+本地（2026-12-11）：离线部分全部通过（cs_test 110 passed，其余要环境的跳过）。
+
+待验收（dev 部署 develop 后，手工）：BI 录一条语音发给 H5 会员、App 会员，实际听、时长显示对；会员各发一条给 BI，BI 能放。
+iOS 单聊发、收语音的时长单位要 iOS 同事确认（附件联调待办 C-8）。
