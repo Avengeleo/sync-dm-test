@@ -166,9 +166,9 @@ SCHEMA = {
     # 明文消息体。字段号同 channel-job/proto/im.app.msg.proto 的 BMessage，只列文字和三种附件用到的字段。
     # 附件地址、文件密钥都在这里（服务端不参与上传，见《私人助理-附件方案调整》）。
     "BMessage": {
-        "contentType": (1, "uint32"),  # 1 文本 2 图片 4 语音 6 文件（注意：CsMsgType 里文件是 3）
-        "content": (2, "string"),
-        "duration": (3, "uint32"),     # 语音时长（秒）
+        "contentType": (1, "uint32"),  # 1 文本 2 图片 3 视频 4 语音 11 文件（注意：CsMsgType 里文件是 3、视频是 5）
+        "content": (2, "string"),      # 文字；附件的地址也在这里（单聊的写法，BI 和自测都和 url 写同一个地址）
+        "duration": (3, "uint32"),     # 语音、视频时长（秒）
         "thumbUrl": (4, "string"),     # 图片二档缩略图地址
         "fileLength": (9, "uint64"),   # 文件大小（KB）
         "MD5": (10, "string"),
@@ -185,14 +185,17 @@ SCHEMA = {
     },
 }
 
-# BMessage.contentType（单聊口径）。CsMsgType 到它的映射：1→1、2→2、3→6、4→4
-BM_CONTENT_TYPE = {"text": 1, "image": 2, "voice": 4, "file": 6}
+# BMessage.contentType（单聊口径）。CsMsgType 到它的映射：1→1、2→2、3→11、4→4、5→3。
+# 2026-12-11 照单聊（H5 SDK k2-im 0.3.1、james 方案 iOS 确认）：文件 11（原来写 6）、视频 3
+BM_CONTENT_TYPE = {"text": 1, "image": 2, "video": 3, "voice": 4, "file": 11}
 # 私人助理消息的 logicType
 LOGIC_TYPE_ASSISTANT = 1
-# 文件头加密方式（fileEncryptType），SIMPLE：只加密文件头 32 字节。
-# 数值以单聊客户端为准，仓库里没有定义；这里取 1，服务端看不到明文、原样透传，测试不依赖具体取值。
-FILE_ENCRYPT_SIMPLE = 1
+# 文件头加密方式（fileEncryptType），照单聊（2026-12-11 查 H5 SDK）：1 不加密、2 只加密文件头 32 字节（SIMPLE）、3 整体加密。
+# 原来取 1，H5 会当成不加密。服务端看不到明文、原样透传，测试不依赖具体取值，只和 BI 前端保持一致。
+FILE_ENCRYPT_SIMPLE = 2
 FILE_HEAD_ENCRYPT_BYTES = 32
+# 视频整体加密的 fileEncryptType：照单聊 H5 SDK（k2-im 0.3.1）写 3，和 BI 前端 media/tea.js 的 FileEncrypt 一致
+FILE_ENCRYPT_WHOLE = 3
 
 # 私人助理消息在 MESChat.msgType 里的取值。sync-dm-im 的 im.cs.proto 和 assistant-srv 固定为 1001
 # （commit ad3f047，2026-12-05）；上行服务端不校验这个值，下行由服务端写死 1001。
@@ -390,7 +393,7 @@ def _skip(buf, pos, wire):
 
 __all__ = ["encode", "decode", "SCHEMA", "CS_DIRECTION", "CS_SENDER_TYPE", "CS_MSG_TYPE",
            "CS_CHAT_MSG_TYPE", "CS_SYS_CODE", "BM_CONTENT_TYPE", "LOGIC_TYPE_ASSISTANT",
-           "FILE_ENCRYPT_SIMPLE", "FILE_HEAD_ENCRYPT_BYTES"]
+           "FILE_ENCRYPT_SIMPLE", "FILE_HEAD_ENCRYPT_BYTES", "FILE_ENCRYPT_WHOLE"]
 
 
 # ── 2026-12-09 补：客服已读回执（sync-dm-im c4924d7，james）──

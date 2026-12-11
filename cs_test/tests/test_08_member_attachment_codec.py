@@ -1,12 +1,14 @@
-"""附件（图片、文件、语音）消息体的离线自测（不需要任何服务）。
+"""附件（图片、文件、语音、视频）消息体的离线自测（不需要任何服务）。
 
 服务端不参与附件上传：附件地址、文件密钥、文件名等都在加密的 BMessage 里，CS_CHAT 帧上只有 contentType。
 这里验证自测用的编码和加密和真实实现一致：
 
 - BMessage 的参考向量由 BI 前端的 `src/components/CsConsole/message/bmessage.js`（protobufjs，字段号取自
   channel-job/proto/im.app.msg.proto）对同样的字段编码得到，Python 编码必须逐字节一致。
-- 附件文件本身的加密规则（客户端开发指南第 10 节）：图片、语音整体 TEA，文件只加密文件头 32 字节，长度都不变。
-- 会员发附件的上行帧：contentType 是 CsMsgType（文件为 3），明文 BMessage 里文件的 contentType 是 6。
+- 附件文件本身的加密规则（客户端开发指南第 10 节）：图片、语音、视频整体 TEA，文件只加密文件头 32 字节，长度都不变。
+- 会员发附件的上行帧：contentType 是 CsMsgType（文件为 3、视频为 5），明文 BMessage 里文件的 contentType 是 11、视频是 3。
+- 2026-12-11 照单聊（H5 SDK k2-im 0.3.1）：附件地址 content、url 都写；文件 fileEncryptType 2（只加密文件头）、视频 3（整体）；
+  内嵌缩略图 thumbData 是明文。视频 2026-12-11 放开，BI 也能发。
 
 对应验收：4、5（图片、文件、语音收发）、19、20（正文只有密文）。
 """
@@ -46,26 +48,36 @@ def _url(kind):
 VECTORS = [
     (
         "image",
-        dict(contentType=2, logicType=1, url=_url("image"), thumbUrl=_url("image") + "_thumb",
+        dict(contentType=2, logicType=1, url=_url("image"), content=_url("image"), thumbUrl=_url("image") + "_thumb",
              thumbData=bytes([1, 2, 3, 4]), width=640, height=480, fileLength=48, MD5=_MD5, teaKey=_KEY,
              extension="jpg"),
-        "CAIiK2h0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC9pbWFnZS9hYmNfdGh1bWJIMFIgZDQxZDhjZDk4ZjAwYjIwNGU5ODAwOTk4"
-        "ZWNmODQyN2VqJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC9pbWFnZS9hYmOgAQGoAYAFsAHgA7oBEAABAgMEBQYHCAkKCwwN"
-        "Dg/KAQQBAgME4gEDanBn",
+        "CAISJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC9pbWFnZS9hYmMiK2h0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC9pbWFn"
+        "ZS9hYmNfdGh1bWJIMFIgZDQxZDhjZDk4ZjAwYjIwNGU5ODAwOTk4ZWNmODQyN2VqJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxp"
+        "ZC9pbWFnZS9hYmOgAQGoAYAFsAHgA7oBEAABAgMEBQYHCAkKCwwNDg/KAQQBAgME4gEDanBn",
     ),
     (
         "file",
-        dict(contentType=6, logicType=1, url=_url("file"), fielName="合同.pdf", fileLength=200, MD5=_MD5,
-             teaKey=_KEY, fileEncryptType=1, extension="pdf"),
-        "CAZIyAFSIGQ0MWQ4Y2Q5OGYwMGIyMDRlOTgwMDk5OGVjZjg0MjdlaiRodHRwczovL2NzLXNlbGZ0ZXN0LmludmFsaWQvZmlsZS9h"
-        "YmOgAQG6ARAAAQIDBAUGBwgJCgsMDQ4PwAEB4gEDcGRm+gEK5ZCI5ZCMLnBkZg==",
+        dict(contentType=11, logicType=1, url=_url("file"), content=_url("file"), fielName="合同.pdf", fileLength=200,
+             MD5=_MD5, teaKey=_KEY, fileEncryptType=2, extension="pdf"),
+        "CAsSJGh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC9maWxlL2FiY0jIAVIgZDQxZDhjZDk4ZjAwYjIwNGU5ODAwOTk4ZWNmODQy"
+        "N2VqJGh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC9maWxlL2FiY6ABAboBEAABAgMEBQYHCAkKCwwNDg/AAQLiAQNwZGb6AQrl"
+        "kIjlkIwucGRm",
     ),
     (
         "voice",
-        dict(contentType=4, logicType=1, url=_url("voice"), duration=7, fileLength=30, MD5=_MD5, teaKey=_KEY,
-             extension="mp3"),
-        "CAQYB0geUiBkNDFkOGNkOThmMDBiMjA0ZTk4MDA5OThlY2Y4NDI3ZWolaHR0cHM6Ly9jcy1zZWxmdGVzdC5pbnZhbGlkL3ZvaWNl"
-        "L2FiY6ABAboBEAABAgMEBQYHCAkKCwwNDg/iAQNtcDM=",
+        dict(contentType=4, logicType=1, url=_url("voice"), content=_url("voice"), duration=7, fileLength=30, MD5=_MD5,
+             teaKey=_KEY, extension="mp3"),
+        "CAQSJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC92b2ljZS9hYmMYB0geUiBkNDFkOGNkOThmMDBiMjA0ZTk4MDA5OThlY2Y4"
+        "NDI3ZWolaHR0cHM6Ly9jcy1zZWxmdGVzdC5pbnZhbGlkL3ZvaWNlL2FiY6ABAboBEAABAgMEBQYHCAkKCwwNDg/iAQNtcDM=",
+    ),
+    (
+        "video",
+        dict(contentType=3, logicType=1, content=_url("video"), url=_url("video"), thumbData=bytes([1, 2, 3, 4]),
+             duration=75, width=1280, height=720, fileLength=2048, MD5=_MD5, teaKey=_KEY, fileEncryptType=3,
+             extension="mp4"),
+        "CAMSJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC92aWRlby9hYmMYS0iAEFIgZDQxZDhjZDk4ZjAwYjIwNGU5ODAwOTk4ZWNm"
+        "ODQyN2VqJWh0dHBzOi8vY3Mtc2VsZnRlc3QuaW52YWxpZC92aWRlby9hYmOgAQGoAYAKsAHQBboBEAABAgMEBQYHCAkKCwwNDg/A"
+        "AQPKAQQBAgME4gEDbXA0",
     ),
 ]
 
@@ -81,10 +93,11 @@ def test_bmessage_matches_bi_frontend(kind, values, b64):
 
 
 def test_content_type_mapping():
-    """CsMsgType 和明文 BMessage.contentType 的对应：文件在前者是 3，在后者是 6。"""
-    assert CS_MSG_TYPE_OF == {"text": 1, "image": 2, "file": 3, "voice": 4}
-    assert BM_CONTENT_TYPE == {"text": 1, "image": 2, "voice": 4, "file": 6}
+    """CsMsgType 和明文 BMessage.contentType 的对应：文件在前者是 3，在后者是 11；视频在前者是 5，在后者是 3。"""
+    assert CS_MSG_TYPE_OF == {"text": 1, "image": 2, "file": 3, "voice": 4, "video": 5}
+    assert BM_CONTENT_TYPE == {"text": 1, "image": 2, "video": 3, "voice": 4, "file": 11}
     assert CS_MSG_TYPE_OF["file"] == CS_MSG_TYPE["CS_FILE_MSG"] and CS_MSG_TYPE_OF["voice"] == CS_MSG_TYPE["CS_VOICE_MSG"]
+    assert CS_MSG_TYPE_OF["video"] == CS_MSG_TYPE["CS_VIDEO_MSG"]
 
 
 @pytest.mark.parametrize("kind", ATTACH_KINDS)
@@ -111,13 +124,17 @@ def test_sample_attachment_fields(kind):
     bm, raw = sample_attachment(kind, thumb_bytes=32 * 1024)
     assert bm["logicType"] == 1 and bm["contentType"] == BM_CONTENT_TYPE[kind]
     assert bm["url"].startswith("https://cs-selftest.invalid/"), "地址必须指向 .invalid，不能是真实地址"
+    assert bm["content"] == bm["url"], "地址照单聊写 content，url 也写一份"
     assert len(bm["teaKey"]) == 16 and bm["MD5"] == hashlib.md5(raw).hexdigest()
     assert bm["fileLength"] == -(-len(raw) // 1024), "fileLength 是 KB，向上取整"
     assert bm["extension"]
     if kind == "image":
         assert bm["width"] and bm["height"] and bm["thumbUrl"] and len(bm["thumbData"]) == 32 * 1024
     elif kind == "file":
-        assert bm["fielName"].endswith(".pdf") and bm["fileEncryptType"] == 1
+        assert bm["fielName"].endswith(".pdf") and bm["fileEncryptType"] == 2, "只加密文件头照单聊写 2"
+    elif kind == "video":
+        assert bm["width"] and bm["height"] and bm["duration"] == 75 and len(bm["thumbData"]) == 32 * 1024
+        assert bm["fileEncryptType"] == 3, "视频整体加密，fileEncryptType 3"
     else:
         assert bm["duration"] == 7
     # 编码再解码，字段原样
@@ -161,4 +178,4 @@ def test_bi_reply_body_of_round_trip():
     bm = attachment_bmessage("file", url=_url("file"), tea_key=_KEY, md5=_MD5, size_bytes=204800,
                              name="a.pdf", extension="pdf")
     got = decode("BMessage", base64.b64decode(bi_reply_body_of(bm)))
-    assert got["contentType"] == 6 and got["fielName"] == "a.pdf" and got["fileLength"] == 200
+    assert got["contentType"] == 11 and got["fielName"] == "a.pdf" and got["fileLength"] == 200

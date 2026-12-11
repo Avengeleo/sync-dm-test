@@ -68,7 +68,7 @@
 ### F5 附件（对应 19、20、21）
 - 方案：2026-12-01 起附件沿用单聊的 S3 直传（《私人助理-附件方案调整》）。**服务端不参与上传**，没有 `fileId`、没有 `/cs/v1/file/url`，`CS_CHAT` 帧上只有 `contentType`；地址、`teaKey`、文件名、大小都在加密的 `BMessage` 里。所以服务端能测的只有：正文存储和转发、类型标记、大小上限、密文。
 - 步骤（`test_07`，每种附件各一遍）：会员发附件（重发同一 `clientMsgId` 得到同一 seq）→ 客服时间线里类型对、解出的 `BMessage` 字段原样一致 → 客服回复同类型附件 → 会员收到 0x7004，`contentType` 对、发送方是私人助理、正文是密文且不含明文地址和文件密钥 → 会员历史 `by_seq` 里类型对、只有密文 → 客服回复超限被拒（图片 41302，文件和语音 40001）、不落库；另有会员侧超限被拒（`CS_CHAT_ACK` 带业务码，无 seq）
-- 离线（`test_08`）：`BMessage` 附件字段的编码和 BI 前端（protobufjs）逐字节一致；图片、语音整体 TEA、文件只加密头 32 字节、长度不变；上行帧 `contentType` 为 `CsMsgType`（文件为 3），明文里文件是 6
+- 离线（`test_08`）：`BMessage` 附件字段的编码和 BI 前端（protobufjs）逐字节一致；图片、语音整体 TEA、文件只加密头 32 字节、长度不变；上行帧 `contentType` 为 `CsMsgType`（文件为 3），明文里文件是 11（2026-12-11 照单聊由 6 改为 11）
 - 状态：dev 已跑通（2026-12-07，见 5.8）。**没有真的上传对象存储**：上传凭证由业务服务器发放，消息体里的地址指向 `cs-selftest.invalid`。客户端和 BI 的真实 S3 直传、下载解密、BI 浏览器取凭证，需要在客户端、BI 前端联调时手工验证。验收 21 的「附件地址鉴权」在新方案下没有服务端接口可测，访问控制取决于桶的权限（方案调整文档第 3.5 节、第 4 节）
 - 2026-12-09 补充（BI 侧，方案 A）：BI 不再复用 BI 自己的 S3 凭证，改由 assistant-gateway 的 `POST /cs/admin/v1/file/credentials` 签发 Cognito 临时凭证，直传会员用的同一个桶（单次 PUT，不分片）。这个接口只给已绑定客服，其它账号返回 40301。已合 develop：sync-dm-im `754d2bf`、sync-bi-web `b70ee3ff`。dev 上的真实往返要等运维配置（Cognito 角色、桶 CORS）和客户端确认（TEA 算法、`contentType`），清单见 sync-dm-im 的 `docs/2026-12-08-私人助理-附件联调待办（运维配置与客户端确认）.md`。凭证接口的用例是 `test_13_bi_upload_credentials.py`（2026-12-09 补）：kind 不合法 40001、未登录被拒、非客服 40301、客服拿到的凭证字段齐全，expiration 约 1 小时后，keyPrefix 以 / 结尾，响应头 `Cache-Control: no-store`。返回体里有临时密钥，用例只断言字段在不在，断言信息里只有字段名。环境没配 `upload` 段（待办 O-1、O-2）时返回 50301，客服的 3 条用例跳过
 
@@ -142,7 +142,7 @@
 
 - ~~**有进行中会话时点离线。**~~ 已定（2026-12-09）：按需求 v1.9 验收 10 改为被拒（40901），状态保持在线。黑盒用例 `test_07::test_offline_rejected_while_serving`，单元 `acceptance_test.go` 的 `TestAcceptOfflineRules`。
 - **自动结束时长。** 原型里可以在后台设置，包括「永不结束」；现在只能改配置文件 `cs.session.timeout`，没有接口。
-- ~~**视频。**~~ 已补（2026-12-09）：BI 显示会员发来的视频（封面、时长、大小），点开下载解密后播放，也能保存；BI 不发视频。待真机发一条视频核对封面字段和加密方式（整段还是只加密头，前端两种都认）。
+- ~~**视频。**~~ 已补（2026-12-09）：BI 显示会员发来的视频（封面、时长、大小），点开下载解密后播放，也能保存。2026-12-11 起 BI 也能发视频，用例见 5.14。
 - **语音格式。** BI 浏览器录音是 webm/opus，单聊语音是 Speex，和 App 播放能否互通要定。
 
 ### 4.6 已解决（保留备查）
@@ -288,7 +288,7 @@
 - 会员收到的下行密文的内容解密（没有会员侧私钥，只能验证是密文、类型对、不含明文地址）。
 - 下行发送给不同客户端平台（H5、App）的密文差异。
 - 语音格式（拟改 MP3，待各端确认）：测试里 `extension` 取 `mp3` 只是占位，服务端不校验。
-- `fileEncryptType` 的数值（单聊现行取值）：测试取 1，服务端原样透传。
+- ~~`fileEncryptType` 的数值~~：2026-12-11 照 H5 SDK 定为 1 不加密、2 只加密文件头、3 整体加密；测试文件取 2、视频取 3，服务端原样透传。
 
 ### 5.9 2026-12-08 坏密文 40001 与 dev 全量回归
 
@@ -431,3 +431,28 @@ assistant-srv 按需求 v1.9 验收 10 改了：名下还有进行中会话时�
 detail 带正文、改昵称不写日志、改昵称记成客服本人操作，用例都会失败。上限 200 只能核对「不超过」，记录不到 200 条时看不出截断。
 
 待跑：dev 部署含 `0c91258` 的 develop 后跑（只读 + `CS_ALLOW_WRITE=1`）。
+
+### 5.14 2026-12-11 补用例：视频（BI 也能发）
+
+需求变更：私人客服支持视频消息，会员发、BI 发都要。格式照单聊视频（查 H5 SDK `k2-im` 0.3.1，与 iOS 示例一致）：
+`CsMsgType` 5，明文 `contentType` 3，地址写 `content`（BI 另写一份 `url`），封面 JPEG 内嵌 `thumbData`（单聊 ≤24KB），
+整体 TEA 加密、`fileEncryptType` 3，时长单位秒；传单聊视频桶，上限 200MB、5 分钟。
+
+`member_crypto.ATTACH_KINDS` 加了 `video`，下面这些参数化用例自动多出视频一项：
+
+| 用例 | 视频的断言 | 需要 |
+|---|---|---|
+| `test_08` 参考向量 | Python 编出的视频 BMessage 和 bi-web `bmessage.js` 逐字节一致 | 离线 |
+| `test_08::test_content_type_mapping` | 视频 `CsMsgType` 5 → 明文 3 | 离线 |
+| `test_08` 加密规则、样例字段、上行帧 | 视频整体 TEA；`content` 等于 `url`；`fileEncryptType` 3 | 离线 |
+| `test_07::test_attachment_round_trip[video]` | 会员发带 24KB 封面的视频能发（旧版按文件的 16KB 兜底会被拒）；客服回复视频；下行、历史都只有密文 | dev 部署含视频改动的 assistant-srv、assistant-gateway |
+| `test_07::test_member_oversized_attachment_rejected[video]` | 正文超过图片同档上限（默认 80KB）返回 40001 | 同上 |
+| `test_13::test_agent_gets_credentials[video]` | `kind=video` 能取到凭证（视频桶） | 运维配 `upload.buckets.video`，没配时 50301 跳过 |
+| `test_13::test_bad_kind_rejected` | `video` 不再是非法 kind，改用 `album`、`VIDEO` 测 40001 | — |
+
+本地（2026-12-11）：离线部分全部通过（cs_test 110 passed，其余要环境的跳过）。待跑：dev 部署后跑 `test_07`、`test_13`。
+
+**2026-12-11 同日补：BI 附件格式按单聊（H5 SDK）对齐。** 用户确认按 SDK 改：文件明文 `contentType` 6 → 11，
+文件 `fileEncryptType` 1 → 2（1 在单聊是「不加密」），内嵌缩略图 `thumbData` 改明文，附件地址 `content`、`url` 都写。
+`member_codec.BM_CONTENT_TYPE`、`FILE_ENCRYPT_SIMPLE`、`member_crypto.attachment_bmessage` 跟着改；`test_08` 的参考向量用 bi-web
+重新编出（加了 `content`，文件改 11、2），断言同步。服务端不看这些值，`test_07` 往返只核对原样透传。

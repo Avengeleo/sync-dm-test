@@ -196,3 +196,17 @@ CS_ALLOW_WRITE=1 .venv/bin/python -m pytest cs_test/tests/test_17_config_oplogs.
 - 超级管理员：gateway 模式用 `CS_SUPER_ADMIN_ID`（缺省同 `CS_ADMIN_ID`）；bi 模式 `BI_TOKEN` 的账号要是超级管理员。
 - 40305 用例在 bi 模式借用 `CS_NON_AGENT_BI_TOKEN`，没配或这个账号恰好是超级管理员时跳过。
 - 该环境还没有任何操作日志时，`test_oplogs_default_list` 跳过；先跑一次写用例再跑。
+
+## 2026-12-11 补：视频（BI 也能发）
+
+dev 部署含视频改动的 sync-dm-im（assistant-srv 视频按图片同档上限、assistant-gateway 回复放行视频、凭证加 `video`）后：
+
+```
+# 会员发视频、客服回复视频、超限被拒（ATTACH_KINDS 里多了 video）
+.venv/bin/python -m pytest cs_test/tests/test_07_member_flow.py -v -k video
+
+# 视频凭证：运维配了 upload.buckets.video 才有，没配 50301 跳过
+.venv/bin/python -m pytest cs_test/tests/test_13_bi_upload_credentials.py -v -k video
+```
+
+格式和取值见 CASES.md 5.14。

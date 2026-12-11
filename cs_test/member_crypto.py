@@ -21,7 +21,8 @@ import struct
 import uuid
 
 from cs_test.member_codec import (
-    BM_CONTENT_TYPE, FILE_ENCRYPT_SIMPLE, FILE_HEAD_ENCRYPT_BYTES, LOGIC_TYPE_ASSISTANT, encode,
+    BM_CONTENT_TYPE, FILE_ENCRYPT_SIMPLE, FILE_ENCRYPT_WHOLE, FILE_HEAD_ENCRYPT_BYTES, LOGIC_TYPE_ASSISTANT,
+    encode,
 )
 
 TEA_DELTA = 0x9E3779B9
@@ -229,21 +230,22 @@ def bi_reply_body(text):
     return base64.b64encode(text_bmessage(text)).decode("ascii")
 
 
-# ── 附件（图片、文件、语音）──
+# ── 附件（图片、文件、语音、视频）──
 # 服务端不参与上传：客户端把附件加密后直传对象存储，再把地址、teaKey 等放进加密的 BMessage 发出去。
 # 这里只造「消息体」，不真的上传（对象存储的上传凭证由业务服务器发放，黑盒自测拿不到）。
 
-ATTACH_KINDS = ("image", "file", "voice")
-# 附件种类 → CsMsgType（CS_CHAT.contentType、客服回复的 msgType）。注意文件是 3，明文 BMessage 里是 6
-CS_MSG_TYPE_OF = {"text": 1, "image": 2, "file": 3, "voice": 4}
+ATTACH_KINDS = ("image", "file", "voice", "video")
+# 附件种类 → CsMsgType（CS_CHAT.contentType、客服回复的 msgType）。注意文件是 3，明文 BMessage 里是 11；
+# 视频是 5，明文里是 3（2026-12-11 放开，BI 也能发）
+CS_MSG_TYPE_OF = {"text": 1, "image": 2, "file": 3, "voice": 4, "video": 5}
 
 
 def encrypt_attachment(data, tea_key, kind):
-    """附件文件本身的加密：图片、语音整体 TEA；文件只加密文件头 32 字节。长度都不变。"""
+    """附件文件本身的加密：图片、语音、视频整体 TEA；文件只加密文件头 32 字节。长度都不变。"""
     if kind == "file":
         head = tea_encrypt(bytes(data[:FILE_HEAD_ENCRYPT_BYTES]), tea_key)
         return head + bytes(data[FILE_HEAD_ENCRYPT_BYTES:])
-    if kind in ("image", "voice"):
+    if kind in ("image", "voice", "video"):
         return tea_encrypt(data, tea_key)
     raise ValueError(f"不是附件种类：{kind}")
 
@@ -252,20 +254,22 @@ def decrypt_attachment(data, tea_key, kind):
     if kind == "file":
         head = tea_decrypt(bytes(data[:FILE_HEAD_ENCRYPT_BYTES]), tea_key)
         return head + bytes(data[FILE_HEAD_ENCRYPT_BYTES:])
-    if kind in ("image", "voice"):
+    if kind in ("image", "voice", "video"):
         return tea_decrypt(data, tea_key)
     raise ValueError(f"不是附件种类：{kind}")
 
 
 def attachment_bmessage(kind, url, tea_key, md5, size_bytes, thumb_url="", thumb_data=b"",
                         width=0, height=0, duration=0, name="", extension=""):
-    """三种附件的明文 BMessage 字段（dict，交给 member_codec.encode("BMessage", …)）。
+    """四种附件的明文 BMessage 字段（dict，交给 member_codec.encode("BMessage", …)）。
 
     按客户端开发指南 5.3：所有私人助理消息 logicType=1；fileLength 是 KB（向上取整）。
     没有用到的字段不放（图片没有 fielName，语音没有 width 等）。
+    地址照单聊（2026-12-11，H5 SDK）写 content，同时写 url（私人助理 iOS 按 url 取），和 BI 前端一致。
+    视频封面内嵌在 thumbData，整体加密。
     """
     kb = -(-int(size_bytes) // 1024)
-    common = {"logicType": LOGIC_TYPE_ASSISTANT, "url": url, "teaKey": bytes(tea_key), "MD5": md5,
+    common = {"logicType": LOGIC_TYPE_ASSISTANT, "url": url, "content": url, "teaKey": bytes(tea_key), "MD5": md5,
               "fileLength": kb, "extension": extension}
     if kind == "image":
         return {**common, "contentType": BM_CONTENT_TYPE["image"], "thumbUrl": thumb_url,
@@ -276,18 +280,23 @@ def attachment_bmessage(kind, url, tea_key, md5, size_bytes, thumb_url="", thumb
                 "fileEncryptType": FILE_ENCRYPT_SIMPLE}
     if kind == "voice":
         return {**common, "contentType": BM_CONTENT_TYPE["voice"], "duration": duration}
+    if kind == "video":
+        return {**common, "contentType": BM_CONTENT_TYPE["video"], "thumbData": bytes(thumb_data),
+                "duration": duration, "width": width, "height": height, "fileEncryptType": FILE_ENCRYPT_WHOLE}
     raise ValueError(f"不是附件种类：{kind}")
 
 
 def sample_attachment(kind, thumb_bytes=0, rand=os.urandom):
     """造一条自测用的附件消息体：随机文件内容 → 按规则加密 → 算 MD5、大小 → 地址指向不存在的域名。
 
-    返回 (BMessage 字段 dict, 原文件字节)。thumb_bytes 是图片一档内嵌缩略图的字节数（客户端上限 32KB）。
+    返回 (BMessage 字段 dict, 原文件字节)。thumb_bytes 是图片一档内嵌缩略图（客户端上限 32KB）、
+    视频封面（单聊上限 24KB）的字节数。视频只造 64KB，够验证格式，Python 的 TEA 慢，不造真实大小。
     """
     samples = {
         "image": dict(size=48 * 1024, extension="jpg", width=640, height=480),
         "file": dict(size=200 * 1024, extension="pdf", name="cs-selftest-合同.pdf"),
         "voice": dict(size=30 * 1024, extension="mp3", duration=7),
+        "video": dict(size=64 * 1024, extension="mp4", width=1280, height=720, duration=75),
     }
     s = samples[kind]
     raw = rand(s["size"])
@@ -302,7 +311,7 @@ def sample_attachment(kind, thumb_bytes=0, rand=os.urandom):
         md5=hashlib.md5(raw).hexdigest(),
         size_bytes=len(cipher),
         thumb_url=f"{host}/{kind}/{token}_thumb" if kind == "image" else "",
-        thumb_data=rand(thumb_bytes) if kind == "image" else b"",
+        thumb_data=rand(thumb_bytes) if kind in ("image", "video") else b"",
         width=s.get("width", 0), height=s.get("height", 0), duration=s.get("duration", 0),
         name=s.get("name", ""), extension=s["extension"],
     )

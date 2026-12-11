@@ -225,15 +225,17 @@ def test_old_app_gated_h5_receives(member, agent):
 
 # ── 附件：图片、文件、语音 ──
 
-CODE_PARAM_INVALID = 40001   # assistantsrv CodeParamInvalid：文件、语音正文超过兜底上限
+CODE_PARAM_INVALID = 40001   # assistantsrv CodeParamInvalid：文件、语音正文超过兜底上限；视频正文超过图片同档上限
 CODE_IMAGE_TOO_LARGE = 41302  # assistantsrv CodeImageTooLarge：图片正文（含内嵌缩略图）超限
 THUMB_DATA_MAX = 32 * 1024    # 客户端开发指南：一档内嵌缩略图 ≤ 32KB，用最大值测正常发送
+VIDEO_POSTER_MAX = 24 * 1024  # 单聊视频封面（内嵌 thumbData）≤ 24KB（H5 SDK），按文件的 16KB 兜底会被误拒
 
 
 def _oversized(kind):
     """造一条正文超限的附件消息，返回 (BMessage 字段, 期望的错误码)。
 
     图片：内嵌缩略图超过 cs.limit.text_cipher_bytes + thumb_bytes（默认合计 80KB）→ 41302。
+    视频：上限同图片（封面内嵌），超了 → 40001（2026-12-11）。
     文件、语音：正文只做兜底（cs.limit.text_cipher_bytes，默认 16KB）→ 40001。
     """
     n = int(env("CS_OVERSIZE_BYTES") or 160000)
@@ -241,6 +243,9 @@ def _oversized(kind):
     if kind == "image":
         bm["thumbData"] = os.urandom(n)
         return bm, CODE_IMAGE_TOO_LARGE
+    if kind == "video":
+        bm["thumbData"] = os.urandom(n)
+        return bm, CODE_PARAM_INVALID
     bm["content"] = "x" * n
     return bm, CODE_PARAM_INVALID
 
@@ -258,7 +263,7 @@ def test_attachment_round_trip(member, agent, kind):
     不真的上传对象存储：地址是 cs-selftest.invalid，服务端本来就看不到也不碰附件文件。
     """
     uid, key = member["uid"], member["key"]
-    thumb = THUMB_DATA_MAX if kind == "image" else 0
+    thumb = {"image": THUMB_DATA_MAX, "video": VIDEO_POSTER_MAX}.get(kind, 0)
     ws = _connect(member)
     sid = None
     try:
@@ -279,7 +284,7 @@ def test_attachment_round_trip(member, agent, kind):
         assert m["seq"] == sent["seq"] and m["senderType"] == CS_SENDER_TYPE["CS_SENDER_USER"]
         assert m["msgType"] == CS_MSG_TYPE_OF[kind], f"msgType 应为 {CS_MSG_TYPE_OF[kind]}：{m['msgType']}"
         got = decode("BMessage", base64.b64decode(m["body"]))
-        assert got["contentType"] == BM_CONTENT_TYPE[kind], "明文里文件的 contentType 是 6，其余同 CsMsgType"
+        assert got["contentType"] == BM_CONTENT_TYPE[kind], "明文里文件的 contentType 是 11、视频是 3，其余同 CsMsgType"
         _same_fields(got, up, f"会员{kind}")
 
         # 3. 客服回复附件：返回的消息类型对，会员收到 0x7004

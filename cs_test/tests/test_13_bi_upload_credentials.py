@@ -1,6 +1,7 @@
 """B-12 / F5：BI 客服取附件直传凭证（方案 A，2026-12-08）。只取凭证，不上传任何对象。
 
-接口：POST /cs/admin/v1/file/credentials，请求 {"kind": "image" | "voice" | "file"}
+接口：POST /cs/admin/v1/file/credentials，请求 {"kind": "image" | "voice" | "file" | "video"}
+（video 2026-12-11 放开，传单聊视频桶，需 sync-dm-im assistant-gateway 带 KindVideo 的版本、运维配 buckets.video）
 （bi 模式经 bi-api 反代 /admin/cs/admin/v1/...，bi-api 不用改）。
 对应 sync-dm-im 65eeae2（develop 754d2bf）的 assistant-gateway/handler/upload.go。
 
@@ -27,7 +28,7 @@ pytestmark = [pytest.mark.cs]
 CODE_PARAM_INVALID = 40001
 CODE_NOT_AGENT = 40301
 CODE_UNAVAILABLE = 50301
-KINDS = ("image", "voice", "file")
+KINDS = ("image", "voice", "file", "video")
 FIELDS = ("accessKeyId", "secretKey", "sessionToken", "expiration", "bucket", "region", "keyPrefix", "dnsPoint")
 NOT_DEPLOYED = "HTTP 404：该环境没有 file/credentials 路由（assistant-gateway 未部署 sync-dm-im 754d2bf）"
 
@@ -49,7 +50,7 @@ def _raw(client, kind):
     return resp.status_code, body.get("code"), body.get("data"), resp.headers
 
 
-@pytest.mark.parametrize("kind", ["", "video", "IMAGE"])
+@pytest.mark.parametrize("kind", ["", "album", "IMAGE", "VIDEO"])
 def test_bad_kind_rejected(bi_client, kind):
     env_ = bi_client.post(_path(bi_client), json={"kind": kind})
     assert env_.http_status != 404, f"{NOT_DEPLOYED}: {env_!r}"
