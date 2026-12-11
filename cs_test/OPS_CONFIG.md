@@ -311,7 +311,7 @@ AssistantGatewayCfg:
 ### 4.8 bi-web（客服工作台）
 
 - 测试环境用 `npm run build:test`（`--mode development`，读 `.env.development`），stg 用 `build:stage`（读 `.env.staging`）。
-- 非生产环境只有 `VITE_CS_MOCK = 'false'` 时工作台、会话记录、客服配置才走真实接口，没设就是假数据。两个文件里已经加上（sync-bi-web `feature/personal_assistant`，合入 develop 后生效），运维不用另配；构建时如果用自己的 env 文件覆盖，要保留这一项。
+- 非生产环境只有 `VITE_CS_MOCK = 'false'` 时工作台、会话记录、客服配置才走真实接口，没设就是假数据。两个文件里已经加上（sync-bi-web `feature/personal_assistant_new`，已在 develop），运维不用另配；构建时如果用自己的 env 文件覆盖，要保留这一项。
 - 接口和 WS 地址都取 `VITE_APP_BASE_API`（测试环境 `https://api-http.baxir4.com/admin`），WS 是把它换成 `wss://` 再加 `/cs/ws`。
 
 ## 5. 发布顺序
