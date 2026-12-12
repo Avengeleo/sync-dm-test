@@ -42,7 +42,7 @@ http-gateway、im-gateway、apush、ipush 没有私人助理要加的配置项�
 
 | 项 | 要一致的地方 | 值 |
 |---|---|---|
-| 私人助理业务 uid | user-srv `assistant.key_uid`、crypto-srv `assistant.key_uid`、assistant-srv `cs.key_uid` | **10000**。上线后不得修改。不能用 10001（登录流程对 10001 有特殊处理）。assistant-srv 的样例注释写「待 dm-api 确认」，user-srv 的代码注释已写明固定 10000 |
+| 私人助理业务 uid | user-srv `assistant.key_uid`、crypto-srv `assistant.key_uid`、assistant-srv `cs.key_uid` | **10000**。上线后不得修改。不能用 10001（登录流程对 10001 有特殊处理）。assistant-srv 的样例和 user-srv 的代码注释都已写明固定 10000（dm-api 已定） |
 | 内部密钥 | assistant-gateway `admin.internalToken`、bi-api `AssistantGatewayCfg.InternalToken` | 运维生成随机串，两边相同；不要写进日志 |
 | 接待超时 | assistant-srv `cs.session.timeout`、assistant-job `job.session_timeout` | 都是 `10m` |
 | Mongo 库 | assistant-srv `mongo.database`、assistant-job `mongo.database` | `assistantSrv`，两个服务连同一个库 |
@@ -50,6 +50,7 @@ http-gateway、im-gateway、apush、ipush 没有私人助理要加的配置项�
 | etcd | 所有服务 | 同一个 etcd 集群，否则服务发现不到 |
 | Kafka | assistant-srv、assistant-gateway、im-gateway | 同一个 Kafka 集群（assistant-job 的配置里有 `kafka` 段，但代码没用到，不用为它开权限） |
 | 互相指向的地址 | assistant-gateway `admin.biApiAddr` → bi-admin；bi-api `AssistantGatewayCfg.Addr` → assistant-gateway | 两个方向都要配通 |
+| 附件身份池和桶 | assistant-gateway `upload`、同环境 dm-api 的 `AwsInfo` | 身份池、`developerProviderName`、`region`、`uploadPrefix`、图片/语音/文件/视频四个桶和 `dnsPoint` 都照抄 dm-api，BI 传的附件才和会员在同一批桶、同一个域名下 |
 
 ## 3. 基础设施准备（先于所有服务发布）
 
@@ -72,7 +73,7 @@ http-gateway、im-gateway、apush、ipush 没有私人助理要加的配置项�
 
 | topic | 生产者 | 消费者 | 消费组 | 必须提前建 |
 |---|---|---|---|---|
-| `go.micro.topic.assistant.dispatch` | assistant-srv | assistant-srv | `im.assistant.srv.dispatch`（共享，同一事件只一个实例处理） | **是**：assistant-srv 启动就订阅，无论 `dispatch.mode` 是什么，订阅失败会导致启动失败 |
+| `go.micro.topic.assistant.dispatch` | assistant-srv | assistant-srv | `im.assistant.srv.dispatch`（共享，同一事件只一个实例处理） | **是**：内部分发固定走这个 topic，assistant-srv 启动就订阅，订阅失败会导致启动失败 |
 | `go.micro.topic.imgateway.assistant` | assistant-srv | im-gateway | 按 im-gateway 现有订阅方式 | 是 |
 | `go.micro.topic.assistant.agent` | assistant-srv | assistant-gateway | `im.assistant.gateway.<instanceId>`（每实例独立，等价广播） | 是 |
 
@@ -125,13 +126,12 @@ micro:
   version: "latest"
 
 cs:
-  key_uid: 10000               # 必改：样例是 0，为 0 时拒绝发送消息
+  key_uid: 10000               # 必须是 10000，与 user-srv、crypto-srv 一致；为 0 时拒绝发送消息
   session:
     timeout: 10m
   drain:
     batch: 50
-  dispatch:
-    mode: kafka                # 2026-12-11 定：直接用 kafka，不先用 inline；不写这一项时代码默认是 inline，必须写上
+  dispatch:                    # 内部分发固定走 Kafka，没有 mode 这一项
     max_attempts: 3
     retry_interval: 200ms
     tip_repair_after: 30s
@@ -157,7 +157,8 @@ cs:
     video: "[视频]"
 ```
 
-必改项：`etcd.addrs`、`kafka.addrs`、`mongo.uri`、`redis.*`、`cs.key_uid`。其余用默认值。
+必改项：`etcd.addrs`、`kafka.addrs`、`mongo.uri`、`redis.*`；`cs.key_uid` 确认是 10000。其余用默认值。
+内部分发固定走 Kafka（2026-12-10 sync-dm-im `b90c78b` 起去掉了 `cs.dispatch.mode`）。旧配置里留着 `mode: inline` 或 `mode: kafka` 都不影响（这一项会被忽略），可以删掉。
 环境变量（可选）：`PROMETHEUS_PORT`（`/metrics` 端口）、`HEALTH_PORT`（健康检查端口）、`DM_MODE`。
 
 ### 4.2 assistant-job（新增，`config.yaml`）
@@ -244,9 +245,33 @@ admin:
   instanceId: ""               # 留空则启动时随机生成，用于独立消费组 im.assistant.gateway.<instanceId>
   internalToken: "<运维生成的随机串>"   # 必填：为空时除 ping 外全部拒绝；与 bi-api 的 AssistantGatewayCfg.InternalToken 相同
   biApiAddr: "http://<bi-admin 地址>:<端口>"   # 必填：为空时客服 WS 登录一律失败；形如 http://bi-admin:8094
+
+# BI 客服发附件的临时凭证（POST /cs/admin/v1/file/credentials），照 dm-api 的 upload_credentials 走 Cognito 身份池
+upload:
+  accessKeyId: "<调 Cognito 的密钥 ID>"   # 只需对这个身份池的 cognito-identity:GetOpenIdTokenForDeveloperIdentity 权限；和 secretKey 都留空时用 pod 默认角色。不要复用 dm-api 那把，不要写进日志
+  secretKey: "<密钥>"
+  identityPoolId: "<同环境 dm-api 的 AwsInfo.IdentityPoolId>"   # 形如 REGION:GUID
+  developerProviderName: "<同环境 dm-api 的 AwsInfo.DeveloperProviderName>"
+  region: "<dm-api 的 AwsInfo.CognitoRegion，没配时取 AwsInfo.RegionID>"
+  uploadPrefix: "<同环境 dm-api 的 AwsInfo.UploadPrefix>"
+  identity: ""                 # 留空，默认 10000（私人助理虚拟用户）
+  buckets:                     # 单聊用的桶，在 dm-api 的 AwsInfo.EndpointConf 里；bucket 和 dnsPoint 要么都填要么都不填
+    image:
+      bucket: "<单聊图片桶>"
+      dnsPoint: "<该桶的 cdnpoint，没有就用 endpoint，原样照抄含 https://>"
+    voice:
+      bucket: "<单聊语音桶>"
+      dnsPoint: "<同上>"
+    file:
+      bucket: "<单聊文件桶>"
+      dnsPoint: "<同上>"
+    video:                     # 2026-12-11 起 BI 也能发视频
+      bucket: "<单聊视频桶>"
+      dnsPoint: "<同上>"
 ```
 
-必改项：`etcd.addrs`、`kafka.addrs`、`admin.internalToken`、`admin.biApiAddr`。
+必改项：`etcd.addrs`、`kafka.addrs`、`admin.internalToken`、`admin.biApiAddr`、`upload` 段。
+`upload` 段：`identityPoolId`、`developerProviderName`、`region`、`buckets` 任一没配，或某个桶只填了 `bucket`、`dnsPoint` 中的一项，启动日志会打 `upload credentials disabled` 和原因，凭证接口返回 50301（BI 发附件提示「附件上传暂不可用」），文字消息和其他接口不受影响；只有 `video` 没配时只影响视频。取值细节、Cognito 密钥两种给法见 sync-dm-im `docs/2026-12-09-私人助理-dev运维协助（附件凭证与监控）.md` 第一节。BI 在浏览器里真正上传、下载附件，还要四个桶的 CORS 放行 BI 域名（附件待办 O-3）。
 多实例部署时每个实例的消费组独立，`instanceId` 留空即可，不要给多个实例配成同一个值。
 路由前缀：HTTP `/cs/admin/v1/*`，WS 同进程；对外只让 bi-api 访问它，不要直接暴露到公网。
 
@@ -322,7 +347,7 @@ AssistantGatewayCfg:
 3. crypto-srv（新接口，配置 `assistant.key_uid: 10000`）。
 4. assistant-srv、assistant-job。
 5. apush、ipush（可选，推送）。
-6. assistant-gateway；bi-api（develop 构建 + `AssistantGatewayCfg`）；bi-admin 域名的 nginx、Cloudflare 放通 `/admin/cs/ws` 的 WebSocket。
+6. assistant-gateway（带 `upload` 段，要先于 bi-web）；bi-api（develop 构建 + `AssistantGatewayCfg`）；bi-admin 域名的 nginx、Cloudflare 放通 `/admin/cs/ws` 的 WebSocket。
 7. bi-web（develop 构建，`build:test`）。
 8. http-gateway（`/cs/v1`）。
 9. im-gateway 的 WS 网关 `websocket_main`（最后发，放开会员入口）。develop 没有 TCP 网关；上 stg 时 TCP、WS 两个一起发。
@@ -337,13 +362,14 @@ AssistantGatewayCfg:
 | 4 | user-srv 启动日志 | 有 `assistant keys init finished, uid=10000`；没有 `gave up`、`occupied by a real user`；`assistant_tea_keys` 表里 `key_uid=10000` 有且只有 1 行 `is_current=1` |
 | 5 | Mongo `assistantSrv` 库 | 自动建出集合和索引（`assistantSession`、`assistantAgent`、`assistantMsg_0`～`assistantMsg_19` 等） |
 | 6 | `GET http://<assistant-gateway>:3810/cs/admin/v1/ping`，不带头 | 返回成功，说明服务在跑（不带内部密钥访问其他接口会被拒，并打一条 warn） |
-| 7 | `GET https://<bi-admin>/admin/cs/admin/v1/me`，不带登录态 | 返回鉴权失败（不是 404），说明 `cs_proxy` 路由已挂上 |
-| 8 | `GET https://<bi-admin>/admin/cs/ws`，普通请求不带 `Upgrade` 头 | 返回 400 一类的握手错误（不是 404），说明 WS 路由已挂上并能转到 assistant-gateway |
-| 9 | `POST https://<http-gateway>/cs/v1/key`，不带 Authorization | 返回 401，说明路由已挂上 |
-| 10 | 用超级管理员登录 BI，在 `#/csCenter/config` 绑定一个客服（或调 `POST /admin/cs/admin/v1/config/agents`），该客服在工作台上线 | `GET /admin/cs/admin/v1/me` 返回 `status=1`、`capacity` 大于 0 |
-| 11 | 客服打开 BI 工作台 | 浏览器开发者工具里 `/admin/cs/ws` 状态 101，停留 2 分钟不断开；工作台顶部没有「模拟来消息」「模拟新会话」，会话记录、客服配置页没有「当前是假数据」提示（有就是 bi-web 还在用假数据） |
-| 12 | App 或 H5 走 WS 登录 | 能收到客服回复（0x7004），说明 WS 网关已更新。develop 没有 TCP 网关，TCP 在 stg 验证 |
-| 13 | 自测 | 本仓库 `cs_test/` 的 test_01～07，说明见 `README.md` |
+| 7 | assistant-gateway 附件凭证 | 启动日志没有 `upload credentials disabled`；用已绑定客服的 BI 账号调 `POST /admin/cs/admin/v1/file/credentials`，请求体 `{"kind":"image"}`，返回 `code: 0`（返回体里有临时密钥，不要外传）。自测 `test_13` 四条凭证用例从跳过变成通过 |
+| 8 | `GET https://<bi-admin>/admin/cs/admin/v1/me`，不带登录态 | 返回鉴权失败（不是 404），说明 `cs_proxy` 路由已挂上 |
+| 9 | `GET https://<bi-admin>/admin/cs/ws`，普通请求不带 `Upgrade` 头 | 返回 400 一类的握手错误（不是 404），说明 WS 路由已挂上并能转到 assistant-gateway |
+| 10 | `POST https://<http-gateway>/cs/v1/key`，不带 Authorization | 返回 401，说明路由已挂上 |
+| 11 | 用超级管理员登录 BI，在 `#/csCenter/config` 绑定一个客服（或调 `POST /admin/cs/admin/v1/config/agents`），该客服在工作台上线 | `GET /admin/cs/admin/v1/me` 返回 `status=1`、`capacity` 大于 0 |
+| 12 | 客服打开 BI 工作台 | 浏览器开发者工具里 `/admin/cs/ws` 状态 101，停留 2 分钟不断开；工作台顶部没有「模拟来消息」「模拟新会话」，会话记录、客服配置页没有「当前是假数据」提示（有就是 bi-web 还在用假数据） |
+| 13 | App 或 H5 走 WS 登录 | 能收到客服回复（0x7004），说明 WS 网关已更新。develop 没有 TCP 网关，TCP 在 stg 验证 |
+| 14 | 自测 | 本仓库 `cs_test/` 的 test_01～07，说明见 `README.md` |
 
 ## 7. 待运维或负责人确认
 

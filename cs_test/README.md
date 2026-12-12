@@ -145,7 +145,7 @@ CS_ALLOW_WRITE=1 .venv/bin/python -m pytest cs_test/tests/test_07_member_flow.py
 ## 已知问题
 
 - **本机 VPN 网卡导致服务间不通**：go-micro 把服务注册为 `10.0.0.12`（`sgvpn` 网卡地址），本机对这个地址的连接超时。`CS_LOCAL_ADVERTISE=127.0.0.1` 让 assistant-srv 注册回环地址后解决。不要在仓库里改 go-micro。
-- **Kafka 必须有**：assistant-srv 启动时无条件订阅 `go.micro.topic.assistant.dispatch`，即使 `cs.dispatch.mode: inline` 也一样。
+- **Kafka 必须有**：内部分发固定走 Kafka（sync-dm-im `b90c78b` 起没有 `cs.dispatch.mode`），assistant-srv 启动时无条件订阅 `go.micro.topic.assistant.dispatch`。
 - **Windows 上 Kafka 的 .bat 脚本会报“输入行太长”**：改用 `java -cp "libs\*" kafka.Kafka server.properties` 启动。
 - **会员 /cs/v1 和长连接都需要 identify 服务校验 token**，本地没有这套用户体系，所以 test_03、test_05、test_07 只能在测试环境跑（会员配置可直接复用 im_test 的 `IM_*`）。
 - **health 端口 6061 冲突**只是日志告警，不影响 RPC。
