@@ -20,7 +20,7 @@
 三个服务都可用环境变量 `HEALTH_PORT` 指定健康检查端口；只有 assistant-srv 可用 `PROMETHEUS_PORT` 暴露 `/metrics`。
 
 **构建和部署要新建**（现有流水线里没有这三个服务）
-- `Jenkinsfile_dev`、`Jenkinsfile_new-dev` 的服务列表、镜像名映射（`SERVICE_IMAGE_MAP`）、pod 名映射（`SERVICE_POD_MAP`）都没有这三个服务，要加进去或另建任务。
+- `Jenkinsfile_dev`、`Jenkinsfile_new-dev` 的服务选项（参数 `SELECTED_SERVICES` 的 `value`、环境变量 `ALL_SERVICES`）和 pod 名映射（`SERVICE_POD_MAP`）都没有这三个服务，要加进去或另建任务。
 - 构建方式和现有服务一样：在服务目录 `make build`（产物名就是目录名），再 `docker build`。三个服务的 `go.mod` 用 `replace` 指向同仓库的 `../im-common` 和 `../../dm-common`，要在完整检出的仓库里构建。
 - 要新建 ECR 仓库和 EKS 部署；配置文件按 crypto-srv 现在的方式提供（Dockerfile 都是 `COPY config*.yaml ./`）。
 

@@ -32,7 +32,7 @@ pytestmark = [pytest.mark.cs, pytest.mark.cs_write]
 
 AGENT_ONLINE = 1
 TAG = "[cs-selftest]"
-PAGE_SIZE = 20  # 与前端 httpService.js 的 PAGE_SIZE 一致
+PAGE_SIZE = 30  # 与前端 CsConsole/constants.js 的 PAGE_SIZE 一致（原写 20，2026-12-16 更正）
 MAX_CATCHUP_PAGES = 10  # 与前端 MAX_CATCHUP_PAGES 一致
 
 
