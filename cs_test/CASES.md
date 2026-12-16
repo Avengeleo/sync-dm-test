@@ -34,7 +34,7 @@
 | 28、29 | 欢迎语、结束语多语言回退 | B-4、S-2、S-4 | 单元 + 黑盒 | 候选 `assistant-srv/conf` 与 biz；`csCenter/__tests__/mapping.test.js`（需核对回退逻辑）；`test_07` 断言会员收到结束语（sysCode=2） | 候选单元 / dev 已跑通（`test_07`，2026-12-07；dev 需先配置简中结束语，见第 5.6 节） |
 | 31 | 后台录音 | F-4 | 手工 | 手工 | 手工 |
 | 32 | 顶部图标未读与提示音（弹窗开着这条时不响） | B-8、F-2 | 前端单元 + 手工 | 候选 `CsConsole/__tests__/logic.test.js`；提示音手工 | 候选单元 / 手工 |
-| — | 下行版本门控（2026-12-03：超签和通配 2.31.0，上架 1.5.6，H5 不门控） | 门控 | 单元 + 黑盒 | `im-common/gate/assistant_cmd_test.go`、`im-gateway/handler/mq` 的私人助理用例；`test_07` 的 `test_old_app_gated_h5_receives`（同一会员 H5 收到、超签 App 2.30.9 收不到） | 单元已覆盖 / dev 已跑通（`test_07`，2026-12-07） |
+| — | 下行版本门控（2026-12-14 起：超签和通配 2.32.0，上架 1.5.6，H5 不门控） | 门控 | 单元 + 黑盒 | `im-common/gate/assistant_cmd_test.go`、`im-gateway/handler/mq` 的私人助理用例；`test_07` 的 `test_app_gate_boundaries_0x7004`（H5 收到；超签 2.31.9 收不到、2.32.0 收到；上架 1.5.5 收不到、1.5.6 收到）和 `test_app_gate_peer_read_0x7009`（0x7009 超签两侧） | 单元已覆盖 / 黑盒 2026-12-16 按新门槛重写，dev 待跑 |
 
 ## 2. 端到端流程（流程自测）
 
@@ -86,7 +86,7 @@
 | sync-dm-im | `assistant-gateway/handler/...` | BI 登录、WS 登录、明文转换 |
 | sync-dm-im | `assistant-srv/cryptoclient/...`、`assistant-srv/conf/...` | 公钥缓存、配置默认值 |
 | sync-dm-im | `assistant-job/job/...` | 超时扫描、补分配；Mongo 用例没配 `CS_TEST_MONGO_URI` 时自己跳过 |
-| sync-dm-im | `im-common/gate/...` | 下行门槛（超签和通配 2.31.0、上架 1.5.6、H5 豁免） |
+| sync-dm-im | `im-common/gate/...` | 下行门槛（超签和通配 2.32.0、上架 1.5.6、H5 豁免） |
 | sync-dm-im | `im-gateway/handler/im/...`、`im-gateway/handler/mq/...` | 会员上行解析和回包；下行门控和转发 |
 | sync-dm-im | `assistant-srv/biz/...`、`assistant-srv/store/...` | 需要 `CS_TEST_MONGO_URI`、`CS_TEST_REDIS_ADDR`，未配则跳过；`acceptance_test.go` 按验收 3、7～11、13、14 逐条断言 |
 | sync-bi-web | `src/views/csCenter/__tests__/*.test.js` | 映射函数 |
@@ -230,7 +230,7 @@
 - 会员已读上报，客服已读上报。
 - 客服结束：会员收到结束语（sysCode=2），会话有 `endedAt`。
 - 结束后会员再发消息，进入新接待（验收 13）。
-- 版本门控：同一会员的 H5 收到客服回复，超签 App 2.30.9 收不到。
+- 版本门控：同一会员的 H5 收到客服回复和已读回执；App 在门槛两侧各取一个版本（超签 2.31.9 / 2.32.0，上架 1.5.5 / 1.5.6），达到的收到、没达到的收不到。
 
 问题与处理：
 

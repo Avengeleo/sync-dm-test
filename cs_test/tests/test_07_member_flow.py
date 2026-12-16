@@ -3,7 +3,8 @@
 会员走 im-gateway 长连接（0x7001～0x7008），客服走 assistant-gateway HTTP（直连或经 bi-api 反代）。
 步骤：会员发文字（真密文）→ 客服时间线里解出同样的明文 → 客服回复 → 会员收到 0x7004 并回 0x7003
 → 会员已读 → 客服已读 → 客服结束，会员收到结束语 → 会员再发，进新接待 → 收尾结束新接待。
-另有一条门控用例：同一会员开 H5 和低版本 App 两条连接，客服回复后 H5 收到、App 收不到。
+另有门控用例：同一会员开着 H5，App 依次用门槛两侧的版本登录，客服回复（0x7004）和客服已读回执（0x7009）
+H5 都收到，App 达到门槛的收到、没达到的收不到。
 
 需要：
 - 会员：CS_MEMBER_WS_URL（或 IM_WS_URL）、CS_MEMBER_HTTP_BASE_URL（或 IM_HTTP_BASE_URL）、
@@ -19,7 +20,7 @@ CS_FLOW_TIMEOUT（等下行的秒数，默认 10）
 sample_attachment）。验证的是服务端对三种类型正文的存储、转发、类型标记和大小上限。
 
 对应验收：4、5（文字和附件双向收发）、6（seq 连续、未读）、13（结束后新开接待）、19、20（密文链路）；
-门控对应 2026-12-03 的门槛（超签和通配 2.31.0、上架 1.5.6）。
+门控对应 2026-12-14 的门槛（超签和通配 2.32.0、上架 1.5.6）。
 附件用例的可选配置：CS_OVERSIZE_BYTES（超限用例里的超大字段字节数，默认 160000，要大于
 cs.limit.text_cipher_bytes + cs.limit.thumb_bytes，默认两者合计 81920）。
 """
@@ -203,24 +204,86 @@ def test_member_agent_round_trip(member, agent):
         ws.close()
 
 
-def test_old_app_gated_h5_receives(member, agent):
-    """同一会员：H5（不门控）收到客服回复，超签渠道 App 2.30.9 收不到（门槛 2.31.0）。"""
+# 门槛两侧的样本：(渠道, App 版本, 能否收到)。门槛以 sync-dm-im im-common/gate 为准
+# （2026-12-14 起超签和通配 2.32.0、上架 1.5.6）。渠道 15 是超签（不在上架列表里，按通配），渠道 1 是 iOS 上架。
+# 2.31.9 卡的是 12-14 的新门槛：环境还是旧门槛 2.31.0 时它能收到，用例失败（2026-12-16 一期代码审计 P2）。
+CHANNEL_OVERSIGN, CHANNEL_IOS_LISTING = 15, 1
+GATE_SAMPLES = [
+    (CHANNEL_OVERSIGN, "2.31.9", False),
+    (CHANNEL_OVERSIGN, "2.32.0", True),
+    (CHANNEL_IOS_LISTING, "1.5.5", False),
+    (CHANNEL_IOS_LISTING, "1.5.6", True),
+]
+GATE_DEPLOY_HINT = "检查 im-gateway 是否已部署含 sync-dm-im 0f89026（超签门槛 2.32.0）的版本"
+
+
+def _expect_app(app, cmd, ver, ch, want, match):
+    """App 达到门槛时应收到 cmd，没达到时收不到。"""
+    if want:
+        try:
+            app.recv_cs(cmd, match=match)
+        except TimeoutError:
+            pytest.fail(f"App {ver}（渠道 {ch}）达到门槛，应收到 0x{cmd:04x}：{GATE_DEPLOY_HINT}")
+    else:
+        assert app.expect_no_cs(cmd, timeout=min(_timeout(), 6), match=match), \
+            f"App {ver}（渠道 {ch}）没达到门槛，不应收到 0x{cmd:04x}：{GATE_DEPLOY_HINT}"
+
+
+def test_app_gate_boundaries_0x7004(member, agent):
+    """同一会员：H5（不门控）收到每条客服回复；App 依次用门槛两侧的版本登录（同一账号 App 只能连一条，
+    一个版本连完再连下一个），达到门槛的收到 0x7004，没达到的收不到。"""
+    from cs_test.member_ws import CS_MSG_DELIVER
+
     h5 = _connect(member, client_type=2)
-    old_app = _connect(member, client_type=0, app_version="2.30.9", channel_type=15)
     sid = None
     try:
         _send(h5, f"{TAG} 门控 {uuid.uuid4().hex[:8]}")
         sid = _find_session(agent, member["uid"])["sessionId"]
-        r = _ok(agent.reply(sid, bi_reply_body(f"{TAG} 门控回复"), "cs-selftest-" + uuid.uuid4().hex), "客服回复")
-        seq = r["sent"]["seq"]
-        h5.recv_deliver(match=lambda x: x["seq"] == seq)
-        assert old_app.expect_no_cs(0x7004, timeout=min(_timeout(), 6), match=lambda x: x["seq"] == seq), \
-            "App 2.30.9（超签渠道 15）不应收到 0x7004：版本门控没生效，检查 im-gateway 是否已部署 8ff4c71"
+        for ch, ver, want in GATE_SAMPLES:
+            app = _connect(member, client_type=0, app_version=ver, channel_type=ch)
+            try:
+                r = _ok(agent.reply(sid, bi_reply_body(f"{TAG} 门控回复 {ch}/{ver}"), "cs-selftest-" + uuid.uuid4().hex),
+                        "客服回复")
+                seq = r["sent"]["seq"]
+                h5.recv_deliver(match=lambda x, seq=seq: x["seq"] == seq)
+                _expect_app(app, CS_MSG_DELIVER, ver, ch, want, match=lambda x, seq=seq: x["seq"] == seq)
+            finally:
+                app.close()
     finally:
         if sid:
             _end_quietly(agent, sid)
         h5.close()
-        old_app.close()
+
+
+def test_app_gate_peer_read_0x7009(member, agent):
+    """客服已读回执 0x7009 同样门控：客服每次上报已读，H5 都收到；App 超签 2.31.9 收不到、2.32.0 收到。
+
+    已读回执只在会员维度的已读位置实际前移时才推，所以每个样本先让会员发一条新消息，客服再报已读到这条。
+    跑的时候别在 BI 工作台打开这位会员的会话（同 test_agent_read_receipt_0x7009）。
+    """
+    from cs_test.member_ws import CS_PEER_READ_DELIVER
+
+    h5 = _connect(member, client_type=2)
+    sid = None
+    try:
+        for ch, ver, want in [x for x in GATE_SAMPLES if x[0] == CHANNEL_OVERSIGN]:
+            app = _connect(member, client_type=0, app_version=ver, channel_type=ch)
+            try:
+                sent = _send(h5, f"{TAG} 门控已读 {ch}/{ver} {uuid.uuid4().hex[:8]}")
+                sid = sid or _find_session(agent, member["uid"])["sessionId"]
+                _ok(agent.read_session(sid, sent["seq"]), "客服已读")
+                reached = lambda x, seq=sent["seq"]: x["readSeq"] >= seq  # noqa: E731
+                try:
+                    h5.recv_cs(CS_PEER_READ_DELIVER, match=reached)
+                except TimeoutError:
+                    pytest.fail("客服已读后 H5 没收到 0x7009：先看 test_agent_read_receipt_0x7009 是否通过")
+                _expect_app(app, CS_PEER_READ_DELIVER, ver, ch, want, match=reached)
+            finally:
+                app.close()
+    finally:
+        if sid:
+            _end_quietly(agent, sid)
+        h5.close()
 
 
 # ── 附件：图片、文件、语音 ──

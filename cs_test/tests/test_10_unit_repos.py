@@ -41,7 +41,7 @@ GO_IM_PKGS = [
     ("assistant-srv", "./cryptoclient/..."),
     ("assistant-srv", "./conf/..."),
     ("assistant-job", "./job/..."),           # 超时扫描、补分配；Mongo 用例没配环境变量时自己跳过
-    ("im-common", "./gate/..."),              # 下行门槛：超签和通配 2.31.0、上架 1.5.6
+    ("im-common", "./gate/..."),              # 下行门槛：超签和通配 2.32.0、上架 1.5.6
     ("im-gateway", "./handler/im/..."),       # 会员上行 0x7001/0x7003/0x7005/0x7007 解析和回包
     ("im-gateway", "./handler/mq/..."),       # 下行 0x7002/0x7004/0x7006/0x7008 门控和转发
 ]
