@@ -22,7 +22,7 @@
 | 2 | H5 未登录 | A-6 | 服务端 + 客户端 | `test_03_member_auth.py`（/cs/v1 未登录 401） | dev 已跑通（`test_03`，2026-12-05）/ 手工（H5 提示） |
 | 3 | 只打开不建会话 | S-2 | 单元 + 黑盒 | `acceptance_test.go` 的 `TestAcceptNoSessionWithoutSend`；`test_05`：summary 只读，两次调用 readSeq、unread 不变 | 单元已覆盖 / dev 已跑通（`test_05`，2026-12-07） |
 | 4、5 | 四种消息双向收发、超限拦截、坐席名固定 | S-2、S-5、S-9、A-3、F-4 | 黑盒 + 离线 + 单元 | 文字：`test_07` 会员发（真密文）→ 客服解出明文 → 客服回复 → 会员收到 0x7004；图片、文件、语音：`test_07` 的 `test_attachment_round_trip`（会员发 → 客服时间线原样解出 → 客服回复 → 会员收到密文、历史类型一致）、`test_member_oversized_attachment_rejected`（超限拒绝 41302 / 40001）；上行帧和密文格式：`test_06`；附件 BMessage 编码和加密规则：`test_08`；超限拦截候选 `biz/send_test.go` | dev 已跑通（文字、图片、文件、语音，`test_07`，2026-12-07；附件消息体未真传对象存储，见 5.8）/ 自动（离线）|
-| 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 升序（契约 R1）、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；客服已读回执 `test_agent_read_receipt_0x7009`（0x7009、summary 的 `peerReadSeq`，2026-12-09 补）；`test_04`：0x7009 帧体和 `peerReadSeq` 的 protoc 参考字节；候选 `assistant-srv/store/query_test.go` | dev 已跑通（`test_05`、`test_07`，2026-12-07）/ 候选单元 / 已读回执 dev 已跑通（2026-12-09，见 5.12） |
+| 6 | App、H5 历史一致，未读按账号，只有一条未结束接待 | S-6、S-7 | 黑盒 + 单元 | `test_05`：msg_by_seq 升序（契约 R1）、maxSeq ≥ minSeq；`test_07`：重复 clientMsgId 返回原 seq、下行带未读、已读后 readSeq 前移；客服已读回执 `test_agent_read_receipt_0x7009`（0x7009、summary 的 `peerReadSeq`，2026-12-09 补）；客服已读超出会话范围被夹回 `test_agent_read_clamped_to_session`（进行中、已结束两种接待，2026-12-17 补）；`test_04`：0x7009 帧体和 `peerReadSeq` 的 protoc 参考字节；候选 `assistant-srv/store/query_test.go` | dev 已跑通（`test_05`、`test_07`，2026-12-07）/ 候选单元 / 已读回执 dev 已跑通（2026-12-09，见 5.12） |
 | 7～11 | 分配、待接入、上下线 | S-3、B-5 | 单元 + 黑盒（本地） | `acceptance_test.go`：`TestAcceptOnlyOneOnline`（7）、`TestAcceptTieGoesToEarlierBound`（8）、`TestAcceptFullAndOthersOffline`、`TestAcceptRefillTriggers`（9）、`TestAcceptOfflineRules`（10、11）；`test_02`：me、serving、pending、status 幂等写；`test_15`：两个会员同时进线，按开始时的负载算出该分给谁，核对实际分配、不超上限（2026-12-09 补）；压测 `scripts/load_assign.py` | 单元已覆盖 / 自动（本地）/ dev 已核对读接口与状态幂等写（第 5 节）/ `test_15` 和压测还没在 dev 跑 |
 | 12 | 没有转接 | F-3 | 前端单元 | 候选 `sync-bi-web/.../CsConsole/__tests__/logic.test.js` | 候选单元 |
 | 13、14 | 结束后新开接待；连续 10 分钟无消息自动结束 | S-4 | 单元 + 黑盒 | `acceptance_test.go`：`TestAcceptEndThenSendCreatesNewSession`（13）、`TestAcceptTimeoutDistinguishedFromManual`（14）；`assistant-job/job/timeout_test.go`（超时扫描）；`test_07` 第 6、7 步（客服结束后会员再发进新接待）；`test_14`：等满超时，会话记录 endReason=2、结束语、再发进新接待（2026-12-09 补） | 单元已覆盖 / dev 已跑通（`test_07`，13，2026-12-07）/ `test_14` 要在测试环境调短超时后跑，还没跑 |
@@ -135,6 +135,7 @@
   - 2026-12-09 在 `test_07` 末尾补 `test_agent_read_receipt_0x7009`：客服上报已读后，会员收到 0x7009，summary 的 `peerReadSeq` 前移；再报同一位置不前移，3 秒内不再推。
   - `test_04` 补了 0x7009 帧体和 summary 第 10 个字段的参考字节（本机 protoc 33.2 对 sync-dm-im 的 .proto 编出）。`member_codec.py`、`member_ws.py` 末尾补了对应的字段和命令。
   - 要求 dev 的 assistant-srv 和 im-gateway 含 `c4924d7`，没部署时用例失败并给出提示。跑的时候别在 BI 工作台打开这位会员的会话，bi-web 会自动补报已读，0x7009 可能提前到。
+  - 2026-12-17 在 `test_07` 末尾补 `test_agent_read_clamped_to_session`（对应 sync-dm-im `2435f47`，12-16 代码审计 P2-5）：进行中的接待报「会员消息 seq + 10」，返回的已读和 summary 的 `peerReadSeq` 都小于会员下一条；客服结束后会员再发进新接待，对旧接待报超了，已读停在新接待第一条之前。没部署 `2435f47` 时第 1 步失败，这位会员的 `peerReadSeq` 会被推高最多 10 条，会员再发十来条后恢复。还没在 dev 跑。
 - 上行的 `MESChat.msgType` 服务端不读取（im-gateway 只用 `CsChat.contentType`），客户端实际发的值没在 dev 上验证。
 - 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
 

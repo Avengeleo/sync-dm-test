@@ -572,3 +572,71 @@ def test_offline_rejected_while_serving(member, agent):
         if sid:
             _end_quietly(agent, sid)
         ws.close()
+
+
+# ---------------------------------------------------------------- 客服已读超出会话范围（2026-12-17）
+
+READ_OVERSHOOT = 10  # 故意多报的条数，要大于会员两次发消息之间服务端插入的消息数（欢迎语等）
+
+
+def _serving_session_ids(agent, uid):
+    """收尾用，不走 _ok：pytest.fail 不是 Exception，在 finally 里抛出会盖掉用例本来的结果。"""
+    r = agent.serving()
+    if r.code != CS_OK or not r.data:
+        return []
+    return [s["sessionId"] for s in r.data.get("sessions", []) if s["userId"] == uid]
+
+
+def test_agent_read_clamped_to_session(member, agent):
+    """客服上报的已读位置超出会话范围时，服务端按会话的最后一条算（sync-dm-im 2435f47，12-16 代码审计 P2-5）。
+
+    1. 进行中：报「会员这条 seq + 10」，返回的 readSeq 小于会员下一条消息的 seq，
+       summary 的 peerReadSeq 也小于它（会员新发的消息不会一发出就显示已读）。
+    2. 已结束：客服结束后会员再发一条进新接待，对旧接待报「新消息 seq + 10」，
+       readSeq 和 peerReadSeq 都停在新接待开始之前。
+
+    assistant-srv 没部署 2435f47 时第 1 步失败并停下，这位会员的 peerReadSeq 会被推高最多 10 条，
+    会员再发十来条就恢复（在那之前本用例和 test_agent_read_receipt_0x7009 的前置检查过不了）。
+    跑的时候别在 BI 工作台打开这位会员的会话：bi-web 收到消息会自动补报已读。
+    """
+    uid = member["uid"]
+    ws = _connect(member)
+    opened = []
+    try:
+        before = _peer_read_seq(member)
+        sent = _send(ws, f"{TAG} 已读越界 {uuid.uuid4().hex[:8]}")
+        if sent["seq"] <= before:
+            pytest.skip(f"这位会员的 peerReadSeq（{before}）不小于新消息 seq（{sent['seq']}），"
+                        "多半是之前在没部署 2435f47 的环境跑过本用例；会员再发几条后重跑")
+        sid = _find_session(agent, uid)["sessionId"]
+        opened.append(sid)
+
+        # 1. 进行中的接待：报超了按当时最新一条算
+        asked = sent["seq"] + READ_OVERSHOOT
+        rd = _ok(agent.read_session(sid, asked), "客服已读（超出范围）")
+        nxt = _send(ws, f"{TAG} 已读越界后再发 {uuid.uuid4().hex[:8]}")
+        assert sent["seq"] <= rd["readSeq"] < nxt["seq"], (
+            f"客服已读应夹到会话最新一条：报 {asked}，返回 {rd['readSeq']}，会员下一条 seq {nxt['seq']}"
+            f"（不小于下一条说明 assistant-srv 没部署 sync-dm-im 2435f47）")
+        peer = _peer_read_seq(member)
+        assert peer < nxt["seq"], f"会员新发的消息不该显示已读：peerReadSeq {peer}，新消息 seq {nxt['seq']}"
+
+        # 2. 已结束的接待：不超过下一次接待开始之前
+        _ok(agent.end(sid), "客服结束")
+        opened.remove(sid)
+        again = _send(ws, f"{TAG} 结束后再发 {uuid.uuid4().hex[:8]}")
+        asked = again["seq"] + READ_OVERSHOOT
+        rd2 = _ok(agent.read_session(sid, asked), "客服已读（已结束的接待）")
+        assert rd["readSeq"] <= rd2["readSeq"] < again["seq"], (
+            f"已结束接待的已读不该越过新接待的第一条：报 {asked}，返回 {rd2['readSeq']}，新接待第一条 seq {again['seq']}")
+        peer2 = _peer_read_seq(member)
+        assert peer2 < again["seq"], f"新接待的消息不该显示已读：peerReadSeq {peer2}，新消息 seq {again['seq']}"
+    finally:
+        for s in opened:
+            _end_quietly(agent, s)
+        try:  # 第 2 步开的新接待分给谁不确定，在本客服名下的一并结束
+            for s in _serving_session_ids(agent, uid):
+                _end_quietly(agent, s)
+        except Exception:
+            pass
+        ws.close()
