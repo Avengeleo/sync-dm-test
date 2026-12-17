@@ -127,7 +127,7 @@
 - 会员侧黑盒（`test_03`、`test_05`、`test_07`）要连测试环境的 http-gateway 和 im-gateway，本地没有 identify 服务，只能在测试环境跑。会员配置可直接复用 im_test 的 `IM_WS_URL`、`IM_HTTP_BASE_URL`、`IM_TOKEN`、`IM_USER_ID`。
 - 附件（图片、文件、语音）：`test_07` 已覆盖服务端的存储、转发、类型和大小上限，但没有真的上传对象存储。真实 S3 直传、下载和解密靠客户端、BI 前端联调手工验证。BI 取上传凭证的接口由 `test_13` 覆盖，还没在 dev 跑；dev 配好 `upload` 段（待办 O-1、O-2）之前，客服取凭证的 3 条会跳过。
 - 超时的黑盒：`test_14` 已写（2026-12-09），要在测试环境调短超时后才跑得完（默认 10 分钟），还没跑。
-- 两个会员同时分配：`test_15` 已写（2026-12-09），要第二个会员（`IM_TOKEN2` / `IM_USER_ID2`）、至少两位在线没满的客服、待接入为空，还没在 dev 跑。dev 上有人同时进线或结束会话时预期可能不准，失败信息带开始时的客服负载。
+- 两个会员同时分配：`test_15` 已写（2026-12-09），要第二个会员（`IM_TOKEN2` / `IM_USER_ID2`）、至少两位在线没满的客服、待接入为空。2026-12-17 dev 已通过（5.16），那一轮没配 `CS_METRICS_URL`，计数增量没核对。dev 上有人同时进线或结束会话时预期可能不准，失败信息带开始时的客服负载。
 - 接待监控指标（S-11，sync-dm-im `46312ca`）：`test_16` 只读核对三个新指标在、待接入数和工作台一致；等待时长、结束次数的增量由 `test_15`、`test_14` 在配了 `CS_METRICS_URL` 时核对。要 dev 部署 `064985a` 并给 assistant-srv 设 `PROMETHEUS_PORT`。
 - 压测（任务清单第 5 阶段「压测分配与自动结束」）：`scripts/load_assign.py` 已写，要一批测试会员的 token（`CS_LOAD_MEMBERS_FILE`），还没在 dev 跑。会员数就是同时进线数，一个会员同一时间只有一条接待。
 - 非客服账号的用例（`test_12` 的「非客服也能查」、`test_13` 的 40301）共用 conftest 的 `non_agent_client`：gateway 模式用没绑定的账号 ID（`CS_NON_AGENT_ADMIN_ID`，缺省 999999999）直接跑；bi 模式要一个非客服账号的 BI 登录 token（`CS_NON_AGENT_BI_TOKEN`），没配就跳过。
@@ -135,7 +135,7 @@
   - 2026-12-09 在 `test_07` 末尾补 `test_agent_read_receipt_0x7009`：客服上报已读后，会员收到 0x7009，summary 的 `peerReadSeq` 前移；再报同一位置不前移，3 秒内不再推。
   - `test_04` 补了 0x7009 帧体和 summary 第 10 个字段的参考字节（本机 protoc 33.2 对 sync-dm-im 的 .proto 编出）。`member_codec.py`、`member_ws.py` 末尾补了对应的字段和命令。
   - 要求 dev 的 assistant-srv 和 im-gateway 含 `c4924d7`，没部署时用例失败并给出提示。跑的时候别在 BI 工作台打开这位会员的会话，bi-web 会自动补报已读，0x7009 可能提前到。
-  - 2026-12-17 在 `test_07` 末尾补 `test_agent_read_clamped_to_session`（对应 sync-dm-im `2435f47`，12-16 代码审计 P2-5）：进行中的接待报「会员消息 seq + 10」，返回的已读和 summary 的 `peerReadSeq` 都小于会员下一条；客服结束后会员再发进新接待，对旧接待报超了，已读停在新接待第一条之前。没部署 `2435f47` 时第 1 步失败，这位会员的 `peerReadSeq` 会被推高最多 10 条，会员再发十来条后恢复。还没在 dev 跑。
+  - 2026-12-17 在 `test_07` 末尾补 `test_agent_read_clamped_to_session`（对应 sync-dm-im `2435f47`，12-16 代码审计 P2-5）：进行中的接待报「会员消息 seq + 10」，返回的已读和 summary 的 `peerReadSeq` 都小于会员下一条；客服结束后会员再发进新接待，对旧接待报超了，已读停在新接待第一条之前。没部署 `2435f47` 时第 1 步失败，这位会员的 `peerReadSeq` 会被推高最多 10 条，会员再发十来条后恢复。2026-12-17 dev 已跑通（5.16）。
 - 上行的 `MESChat.msgType` 服务端不读取（im-gateway 只用 `CsChat.contentType`），客户端实际发的值没在 dev 上验证。
 - 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
 
@@ -474,3 +474,64 @@ bi-web 用 IM SDK 录音、编码、解码（`feature/personal_assistant_new`）
 
 待验收（dev 部署 develop 后，手工）：BI 录一条语音发给 H5 会员、App 会员，实际听、时长显示对；会员各发一条给 BI，BI 能放。
 iOS 单聊发、收语音的时长单位要 iOS 同事确认（附件联调待办 C-8）。
+
+### 5.16 2026-12-17 dev 全量回归（12-16 代码审计修复上 dev 后）
+
+dev 环境的 Cursor 按 `DEV_RUN_20261217.md` 跑：**178 通过、41 跳过、0 失败**，耗时 111 秒。这一轮 dev 上的版本：
+
+- sync-dm-im develop `fb6354b`：assistant-srv、assistant-gateway，镜像 tag `fb6354b8fbaa-dev`，两个新 pod 都打印了 `add logs 20261217`。包含 12-16 审计修复 `91df71c`、`2435f47`、`c5d7557`、`dc03a49`。
+- sync-dm-api develop `329a579f4`：user-srv（api-user）。
+
+**跑通之前处理的三个环境问题**
+
+1. **会员、BI 发消息全部返回 50301。** api-encrypt 日志是 `rpc: can't find method GetAssistantTeaKeyRaw`。
+   - 原因：sync-dm-api develop 当天的一次合并（`7976ad6ce`）在解决 `api-common/proto/user/pbApiCommonUsers.proto` 的冲突时丢了 `rpc GetAssistantTeaKeyRaw`。重新生成代码后，user-srv 不再注册这个方法。
+   - 处理：`329a579f4` 补回这个 rpc，重发 user-srv。
+2. **补回后仍是 50301。**
+   - 原因：dev api-user 的配置里没有 `assistant.key_uid`，启动日志是 `assistant keys init skipped`，`GetAssistantTeaKeyRaw` 返回 403。
+   - 处理：运维加上 `assistant: key_uid: 10000`，重启后日志是 `assistant keys init finished, uid=10000`。
+   - 会员拉历史（`msg_by_seq`）时整页一起转加密，转失败整页返回 50301。`test_05` 的两条 `msg_by_seq` 失败也是这个原因，配好后通过。
+3. **`test_agent_read_clamped_to_session` 失败。** 上报 100000462，服务端原样返回。
+   - 原因：dev 的 assistant-srv 还是旧镜像 `58bb0aaf6942-dev`。dev 的 Jenkins 只重编有代码改动的服务。
+   - 处理：在 develop 给两个服务的启动日志加版本标记（`fb6354b`），重发这两个服务。
+   - 这次失败把会员 A 的 `peerReadSeq` 推到了 100000462。会员 A 又发了 6 条（seq 到 100000469）后重跑，前置检查才通过。
+
+**这一轮新验收的**
+
+- `test_07::test_agent_read_clamped_to_session`（`2435f47`，审计 P2-5）通过：进行中和已结束的接待，上报超出范围时都被夹住，`peerReadSeq` 不会越过会员的下一条消息。
+- `test_15_two_members_assign` 通过，这是 dev 上第一次记录通过。没配 `CS_METRICS_URL`，等待时长的计数增量没核对。
+- `test_05` 的两条 `msg_by_seq` 在 key_uid 配好后恢复。`test_07::test_agent_read_receipt_0x7009` 照常通过。
+- WS 每 5 分钟复核登录（`c5d7557`）和推送发 Kafka 失败的处理（`91df71c`）没有自动化用例，靠手工验证：工作台开着时解绑客服；在 Prometheus 看 `assistant_push_total{result="failed"}`。
+
+**各文件结果**
+
+| 用例文件 | 通过 | 跳过 |
+|---|---|---|
+| `test_01_bi_auth` | 4 | 1 |
+| `test_02_bi_workbench` | 6 | 0 |
+| `test_03_member_auth` | 4 | 0 |
+| `test_04_member_codec` | 21 | 0 |
+| `test_05_member_live` | 7 | 0 |
+| `test_06_member_ws_codec` | 46 | 0 |
+| `test_07_member_flow` | 16 | 0 |
+| `test_08_member_attachment_codec` | 43 | 0 |
+| `test_09_bi_reconnect` | 1 | 0 |
+| `test_10_unit_repos` | 0 | 26 |
+| `test_11_config_writes` | 9 | 2 |
+| `test_12_user_session_count` | 6 | 1 |
+| `test_13_bi_upload_credentials` | 5 | 5 |
+| `test_14_timeout_auto_end` | 0 | 1 |
+| `test_15_two_members_assign` | 1 | 0 |
+| `test_16_metrics` | 0 | 4 |
+| `test_17_config_oplogs` | 9 | 1 |
+
+**跳过 41 条**
+
+| 原因 | 条数 | 要补什么 |
+|---|---|---|
+| 单元自测默认不跑（`test_10`） | 26 | 设 `CS_RUN_UNIT=1`，测试机要有 Go 工具链和各仓库 |
+| 附件上传凭证返回 50301（`test_13` 的图片、语音、文件、视频） | 4 | 运维配 assistant-gateway 的 `upload` 段（O-1、O-2），和 12-09 的状态一样 |
+| 没配 `CS_METRICS_URL`（`test_16`） | 4 | 照 5.12 填 dev Prometheus 的地址 |
+| 没配非客服账号的 BI token（`test_12`、`test_13`、`test_17` 各 1 条） | 3 | 一个没有客服角色的 BI 账号的登录 token，填 `CS_NON_AGENT_BI_TOKEN` |
+| 超时用例默认不跑（`test_14`） | 1 | dev 调短超时后设 `CS_RUN_TIMEOUT=1` |
+| dev 上本来就不跑：`test_01` 的 gateway 内部密钥校验（走 bi 反代）；`test_11` 的 40903（没有组长）和真解绑 | 3 | 不处理 |
