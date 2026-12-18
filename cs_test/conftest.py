@@ -149,3 +149,18 @@ def non_agent_client(cs_mode, bi_client):
     if me.code != 40301:
         pytest.skip(f"这个账号不是「非客服」（me 返回 code={me.code}），换一个没绑定的账号再跑")
     return client
+
+
+# ── 2026-12-18 补：test_15 排到最后 ──
+
+
+def pytest_collection_modifyitems(config, items):
+    """把 test_15（两个会员同时进线）挪到最后跑。
+
+    它按负载把会员 A、B 的新接待分给两位在线客服，bi 模式只能结束分给本账号的那条；分给别人的会挂到超时。
+    排在它后面、要求会员 A 的接待在本客服名下的用例（test_18～test_22）会因此整批跳过（2026-12-18 dev 全量 7 条）。
+    """
+    tail = [i for i in items if "test_15_two_members_assign" in str(i.fspath)]
+    if tail:
+        ids = {id(i) for i in tail}
+        items[:] = [i for i in items if id(i) not in ids] + tail
