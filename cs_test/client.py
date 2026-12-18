@@ -138,3 +138,13 @@ class CsMemberClient:
     def mute(self, on, client_type=2):
         return self.call("/cs/v1/mute", "CsMuteReq",
                          {"mute": on, "clientType": client_type, "userId": self.user_id}, "CsMuteResp")
+
+
+# ── 2026-12-18 补：会话记录的消息（test_22）──
+
+def _record_messages(self, session_id):
+    """单条会话的全部消息（含仅后台可见的系统提示），按 seq 升序，body 是明文 BMessage 的 Base64。"""
+    return self.get(f"{self.prefix}/records/{session_id}/messages")
+
+
+CsBiClient.record_messages = _record_messages

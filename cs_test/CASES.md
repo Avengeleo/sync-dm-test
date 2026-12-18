@@ -138,6 +138,7 @@
   - 2026-12-17 在 `test_07` 末尾补 `test_agent_read_clamped_to_session`（对应 sync-dm-im `2435f47`，12-16 代码审计 P2-5）：进行中的接待报「会员消息 seq + 10」，返回的已读和 summary 的 `peerReadSeq` 都小于会员下一条；客服结束后会员再发进新接待，对旧接待报超了，已读停在新接待第一条之前。没部署 `2435f47` 时第 1 步失败，这位会员的 `peerReadSeq` 会被推高最多 10 条，会员再发十来条后恢复。2026-12-17 dev 已跑通（5.16）。
 - 上行的 `MESChat.msgType` 服务端不读取（im-gateway 只用 `CsChat.contentType`），客户端实际发的值没在 dev 上验证。
 - 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
+- 2026-12-18 补了全链路用例 `test_18`～`test_22`（会员多端、不在线和推送、错误码、工作台推送、会话记录一致性），还没在 dev 跑，见 5.17。
 
 ### 4.5 待产品确认，确认后再定用例预期
 
@@ -535,3 +536,37 @@ dev 环境的 Cursor 按 `DEV_RUN_20261217.md` 跑：**178 通过、41 跳过、
 | 没配非客服账号的 BI token（`test_12`、`test_13`、`test_17` 各 1 条） | 3 | 一个没有客服角色的 BI 账号的登录 token，填 `CS_NON_AGENT_BI_TOKEN` |
 | 超时用例默认不跑（`test_14`） | 1 | dev 调短超时后设 `CS_RUN_TIMEOUT=1` |
 | dev 上本来就不跑：`test_01` 的 gateway 内部密钥校验（走 bi 反代）；`test_11` 的 40903（没有组长）和真解绑 | 3 | 不处理 |
+
+### 5.17 2026-12-18 补用例：全链路（test_18～test_22）
+
+不再按会员端、BI 端分工，把整条链路上还没有黑盒用例的地方补齐。都是 dev 黑盒、会写数据（`CS_ALLOW_WRITE=1`），会员和客服的前提同 `test_07`。给 Cursor 的跑法见 `DEV_RUN_20261218.md`。
+
+| 文件 | 用例 | 断言 | 额外需要 |
+|---|---|---|---|
+| `test_18_member_multi_device` | `test_own_message_synced_to_other_device` | App 发的消息 H5 收到 0x7004：同 seq，sMsgId 是 clientMsgId，发送方是会员本人，密文；App 自己不再收到 | 这个 token 能同时登 App 和 H5 |
+| | `test_read_syncs_unread_to_other_device` | App 上报已读：0x7006 未读 0；H5 收到 0x7008（和 0x7006 一致），App 不收；summary 同步；报更小不回退；报超了按最大 seq | 同上 |
+| `test_19_member_offline_push` | `test_offline_member_pulls_reply` | 两端都不在线时客服回复：summary 未读加 1、lastMsg 是这条；msg_by_seq 往新拉到它（msgId、clientMsgId、发送方、类型、密文非空）；上线已读后未读 0 | — |
+| | `test_push_result_by_mute_and_focus` | `assistant_push_total`：免打扰 `muted`、App 停在会话页 `on_page`、其余按令牌（`sent`、`no_token` 等）各至少加 1；结束时还原免打扰 | `CS_METRICS_URL` |
+| `test_20_reply_errors` | `test_reply_retry_idempotent_and_ended_40303` | 同一 clientMsgId 重发返回原 seq、只存一条、不再下发；结束后新回复 40303、重复结束 40303，原 clientMsgId 重发仍返回原来那条 | — |
+| | `test_reply_text_too_long_41301` | 客服回复超长文字 41301、不落库，之后照常可回复 | — |
+| | `test_member_text_too_long_41301` | 会员发超长文字：CS_CHAT_ACK 41301、没有 seq | — |
+| | `test_member_send_rate_limited_42901` | 一个窗口内连发 25 条：有 42901 且没有 seq，成功的不超过 20 条；过一个窗口又能发 | — |
+| | `test_reply_and_end_other_agents_session_40302` | 回复、已读、结束别的客服的进行中会话：40302 | dev 上要正好有，没有就跳过 |
+| | `test_reply_and_end_pending_session_40304` | 回复、结束待接入会话：40304 | dev 上要正好有，没有就跳过 |
+| `test_21_bi_ws_events` | `test_message_new_and_focus` | message.new 带明文、未读、notify=true；focus 这条会话后 notify=false，未读不减 | bi 模式（`BI_TOKEN`） |
+| | `test_session_assigned_and_ended_events` | 新接待推 session.assigned（userId、agentId 对）；客服结束推 session.ended，endReason 1 | 同上 |
+| | `test_status_changed_events` | 切离线、切回在线各一条 status.changed；重复切离线不推 | 同上；开始时没有进行中的会话 |
+| `test_22_records_consistency` | `test_ended_session_records_match_conversation` | 会话记录（状态、接待人、结束方式、消息数 3）、会话详情字段、记录里的消息（升序、明文一致）、客服对话区、会员 msg_by_seq（会员可见的 msgId 一致）五处一致 | — |
+
+公共函数追加在 `flow_helpers.py`（`connect_as`、`summary_of`、`end_serving_of`、`reply_text`、`bi_ws_url` 等）、`bi_ws.py`（带缓冲的 `CsBiWsBuffered`，支持 focus 和按字段等事件）、`client.py`（`record_messages`）末尾。
+
+写的时候按 sync-dm-im develop 核对过服务端行为，有几处和直觉不一样，用例按服务端写：
+
+- 「2000 字」只是 bi-web 输入框的限制；服务端按密文字节限长（`cs.limit.text_cipher_bytes`，样例配置 16384），客服回复和会员发送超了都是 41301。
+- 42901 是会员发送限流（`send_window` 内最多 `send_per_window` 条，默认 10 秒 20 条，固定窗口），客服回复不限流。
+- 客服回复先按 clientMsgId 判重，再看会话状态，所以结束后用原 clientMsgId 重发返回原来那条，不是 40303。
+- 厂商推送不看会员在不在线，只看免打扰和 App 是否停在会话页（0x7007）；H5 不推送。
+- 新接待的分配走 drain（异步），第一条会员消息分发时可能还没分配，那时客服收不到 message.new，只收 session.assigned。`test_21` 先发一条开场消息，再看后面那条。
+- 会员收到的消息是按自己端公钥转加密的，测试端没有会员私钥，会员侧只核对消息身份；正文一致由客服侧（时间线、会话记录、message.new）核对。
+
+本地（2026-12-18）：14 条都能收集，没配 dev 时全部按前提跳过。还没在 dev 跑。

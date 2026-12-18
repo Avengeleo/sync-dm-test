@@ -92,3 +92,89 @@ def end_quietly(agent, session_id):
         agent.end(session_id)
     except Exception:
         pass
+
+
+# ── 2026-12-18 补：全链路用例（test_18～test_22）共用 ──
+
+import uuid  # noqa: E402
+
+from cs_test.member_crypto import bi_reply_body  # noqa: E402
+
+APP = 0  # 会员 App 的 client_type（受版本门控，默认用 9.9.9 登录）
+H5 = 2   # 会员 H5（不门控）
+SENDER_USER, SENDER_AGENT, SENDER_SYSTEM = 1, 2, 3
+VIS_USER = 1
+
+
+def connect_as(member, client_type, app_version=None, skip_on_login_error=False):
+    """按指定端连会员长连接。同一会员 App、H5 各一条连接可以同时在线（服务端按端下发）。
+    skip_on_login_error 为真时登录失败只跳过（例如这个 token 不能登 App 端）。"""
+    ver = app_version or first_env("CS_MEMBER_APP_VERSION", "IM_NEW_APP_VERSION") or "9.9.9"
+    ch = env("CS_MEMBER_CHANNEL_TYPE")
+    c = CsWsClient(member["ws_url"], member["uid"], member["token"], client_type, timeout(),
+                   app_version=ver, channel_type=int(ch) if ch else None, key=member["key"])
+    try:
+        c.connect()
+    except Exception as e:
+        pytest.skip(f"会员 WS 连接失败：{e}")
+    err = c.login()
+    if err != NON_ERR:
+        c.close()
+        msg = f"会员以 client_type={client_type} 登录失败 errcode=0x{err:04x}"
+        if skip_on_login_error:
+            pytest.skip(msg)
+        pytest.fail(msg)
+    return c
+
+
+def close_quietly(*conns):
+    for c in conns:
+        try:
+            if c is not None:
+                c.close()
+        except Exception:
+            pass
+
+
+def summary_of(member):
+    """会员 /cs/v1/summary，断言成功后返回解出的 CsSummaryResp。"""
+    status, s = member["http"].summary()
+    assert status == 200 and s is not None and s["code"] == 0, \
+        f"/cs/v1/summary 失败: HTTP {status} code={s['code'] if s else None}"
+    return s
+
+
+def serving_ids(agent, uid):
+    """本客服名下这位会员进行中的接待 ID。"""
+    return [s["sessionId"] for s in ok(agent.serving(), "进行中列表")["sessions"] if s["userId"] == uid]
+
+
+def end_serving_of(agent, uid):
+    """收尾：结束本客服名下这位会员所有进行中的接待，出错不抛。"""
+    try:
+        for sid in serving_ids(agent, uid):
+            end_quietly(agent, sid)
+    except Exception:
+        pass
+
+
+def reply_text(agent, session_id, text, client_msg_id=None):
+    """客服回复一条文字，返回 (seq, clientMsgId)。"""
+    cid = client_msg_id or "cs-selftest-" + uuid.uuid4().hex
+    r = ok(agent.reply(session_id, bi_reply_body(text), cid), "客服回复")
+    return r["sent"]["seq"], cid
+
+
+def bi_ws_url():
+    """客服工作台 WS 地址：CS_BI_WS_URL 优先，否则由 CS_BI_BASE_URL / BI_BASE_URL 推出 …/admin/cs/ws。"""
+    explicit = env("CS_BI_WS_URL")
+    if explicit:
+        return explicit
+    base = (env("CS_BI_BASE_URL") or env("BI_BASE_URL")).rstrip("/")
+    if not base:
+        return ""
+    if base.startswith("https://"):
+        base = "wss://" + base[len("https://"):]
+    elif base.startswith("http://"):
+        base = "ws://" + base[len("http://"):]
+    return base + "/admin/cs/ws"

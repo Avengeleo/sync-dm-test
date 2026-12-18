@@ -214,3 +214,7 @@ dev 部署含视频改动的 sync-dm-im（assistant-srv 视频按图片同档上
 ## 2026-12-17 dev 测试轮次
 
 验证 12-16 一期代码审计修复的 dev 自动化步骤、失败判读和报告格式见 [DEV_RUN_20261217.md](DEV_RUN_20261217.md)。
+
+## 2026-12-18 全链路补充用例
+
+`test_18`～`test_22` 的说明见 CASES.md 5.17，给 dev 上 Cursor 的跑法见 [DEV_RUN_20261218.md](DEV_RUN_20261218.md)。
