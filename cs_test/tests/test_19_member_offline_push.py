@@ -6,7 +6,9 @@
   免打扰开着 → assistant_push_total{result="muted"}；App 停在会话页 → on_page；
   其余按推送令牌：sent（写了推送 topic）、no_token、bad_type、error。
 - 推送不带正文；会员拿到的消息是按自己端公钥转加密的密文，测试端没有会员私钥，
-  这里只核对消息身份（msgId、seq、clientMsgId、发送方、类型）和密文非空，正文由客服时间线核对（test_07）。
+  这里只核对消息身份（msgId、seq、发送方、类型）和密文非空，正文由客服时间线核对（test_07）。
+- 会员拉到的消息只有会员自己发的才带 clientMsgId（assistant-srv send.go 的 csMsgOf），客服回复的是空串，
+  所以按客服时间线里这条回复的 msgId 来认（2026-12-18 dev 首跑时按 clientMsgId 认，失败）。
 
 需要：会员 WS 和 HTTP、客服（同 test_07）；CS_ALLOW_WRITE=1。
 推送用例另要 CS_METRICS_URL（同 test_16，可填 dev Prometheus 地址），没配就跳过；
@@ -29,6 +31,7 @@ from cs_test.flow_helpers import (  # noqa: F401  member、agent 是 fixture
     end_serving_of,
     find_session,
     member,
+    ok,
     reply_text,
     send,
     summary_of,
@@ -70,7 +73,12 @@ def test_offline_member_pulls_reply(member, agent):
         got = [m for m in page["msgs"] if m["seq"] == reply_seq]
         assert len(got) == 1, f"往新拉应正好拿到这条回复（seq {reply_seq}）：{[m['seq'] for m in page['msgs']]}"
         m = got[0]
-        assert m["clientMsgId"] == cid and m["senderType"] == SENDER_AGENT
+        tl = ok(agent.timeline(uid, limit=20), "时间线")["msgs"]
+        mine = [x for x in tl if x["clientMsgId"] == cid]
+        assert len(mine) == 1, f"客服时间线里应正好有一条 clientMsgId={cid}：{len(mine)} 条"
+        assert m["msgId"] == mine[0]["msgId"], f"会员拉到的和客服发的不是同一条：{m['msgId']} vs {mine[0]['msgId']}"
+        assert m["senderType"] == SENDER_AGENT
+        assert m["clientMsgId"] == "", "客服回复不该把 BI 的 clientMsgId 给会员（只有会员自己发的才带）"
         assert m["msgType"] == CS_MSG_TYPE["CS_TEXT_MSG"]
         assert (m["cipher"] or {}).get("cipherData"), "拉到的客服回复应带密文"
         assert page["maxSeq"] >= reply_seq

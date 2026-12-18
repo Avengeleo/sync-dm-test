@@ -138,7 +138,7 @@
   - 2026-12-17 在 `test_07` 末尾补 `test_agent_read_clamped_to_session`（对应 sync-dm-im `2435f47`，12-16 代码审计 P2-5）：进行中的接待报「会员消息 seq + 10」，返回的已读和 summary 的 `peerReadSeq` 都小于会员下一条；客服结束后会员再发进新接待，对旧接待报超了，已读停在新接待第一条之前。没部署 `2435f47` 时第 1 步失败，这位会员的 `peerReadSeq` 会被推高最多 10 条，会员再发十来条后恢复。2026-12-17 dev 已跑通（5.16）。
 - 上行的 `MESChat.msgType` 服务端不读取（im-gateway 只用 `CsChat.contentType`），客户端实际发的值没在 dev 上验证。
 - 写操作全部默认关闭，只在 `CS_ALLOW_WRITE=1` 时执行。
-- 2026-12-18 补了全链路用例 `test_18`～`test_22`（会员多端、不在线和推送、错误码、工作台推送、会话记录一致性），还没在 dev 跑，见 5.17。
+- 2026-12-18 补了全链路用例 `test_18`～`test_22`（会员多端、不在线和推送、错误码、工作台推送、会话记录一致性），dev 首跑 10 过，`test_19` 一条用例问题已修待重跑，见 5.17。
 
 ### 4.5 待产品确认，确认后再定用例预期
 
@@ -545,7 +545,7 @@ dev 环境的 Cursor 按 `DEV_RUN_20261217.md` 跑：**178 通过、41 跳过、
 |---|---|---|---|
 | `test_18_member_multi_device` | `test_own_message_synced_to_other_device` | App 发的消息 H5 收到 0x7004：同 seq，sMsgId 是 clientMsgId，发送方是会员本人，密文；App 自己不再收到 | 这个 token 能同时登 App 和 H5 |
 | | `test_read_syncs_unread_to_other_device` | App 上报已读：0x7006 未读 0；H5 收到 0x7008（和 0x7006 一致），App 不收；summary 同步；报更小不回退；报超了按最大 seq | 同上 |
-| `test_19_member_offline_push` | `test_offline_member_pulls_reply` | 两端都不在线时客服回复：summary 未读加 1、lastMsg 是这条；msg_by_seq 往新拉到它（msgId、clientMsgId、发送方、类型、密文非空）；上线已读后未读 0 | — |
+| `test_19_member_offline_push` | `test_offline_member_pulls_reply` | 两端都不在线时客服回复：summary 未读加 1、lastMsg 是这条；msg_by_seq 往新拉到它（msgId 和客服时间线里那条一致、发送方、类型、密文非空；客服回复不带 clientMsgId）；上线已读后未读 0 | — |
 | | `test_push_result_by_mute_and_focus` | `assistant_push_total`：免打扰 `muted`、App 停在会话页 `on_page`、其余按令牌（`sent`、`no_token` 等）各至少加 1；结束时还原免打扰 | `CS_METRICS_URL` |
 | `test_20_reply_errors` | `test_reply_retry_idempotent_and_ended_40303` | 同一 clientMsgId 重发返回原 seq、只存一条、不再下发；结束后新回复 40303、重复结束 40303，原 clientMsgId 重发仍返回原来那条 | — |
 | | `test_reply_text_too_long_41301` | 客服回复超长文字 41301、不落库，之后照常可回复 | — |
@@ -568,5 +568,12 @@ dev 环境的 Cursor 按 `DEV_RUN_20261217.md` 跑：**178 通过、41 跳过、
 - 厂商推送不看会员在不在线，只看免打扰和 App 是否停在会话页（0x7007）；H5 不推送。
 - 新接待的分配走 drain（异步），第一条会员消息分发时可能还没分配，那时客服收不到 message.new，只收 session.assigned。`test_21` 先发一条开场消息，再看后面那条。
 - 会员收到的消息是按自己端公钥转加密的，测试端没有会员私钥，会员侧只核对消息身份；正文一致由客服侧（时间线、会话记录、message.new）核对。
+- 会员拉到的消息只有会员自己发的才带 clientMsgId，客服回复的是空串（`send.go` 的 `csMsgOf`，单元测试 `read_history_test.go` 也这么断言），会员侧按 msgId 认客服回复。
 
 本地（2026-12-18）：14 条都能收集，没配 dev 时全部按前提跳过。还没在 dev 跑。
+
+**2026-12-18 dev 首跑**（Cursor，`3d85723`）：10 通过、1 失败、3 跳过，耗时 87 秒。
+
+- 失败：`test_19::test_offline_member_pulls_reply` 断言客服回复的 `clientMsgId` 等于 BI 发的，会员侧实际是空串。这是用例写错了，服务端按设计不给会员客服回复的 clientMsgId。已改成按客服时间线里那条的 msgId 认，并断言 clientMsgId 为空。待重跑。
+- 跳过：`test_19` 推送用例（没配 `CS_METRICS_URL`）；`test_20` 的 40302、40304（dev 上没有别的客服的进行中会话，也没有待接入会话）。
+- 通过的 10 条：`test_18` 两条、`test_20` 四条（判重和 40303、客服和会员 41301、会员 42901）、`test_21` 三条、`test_22` 一条。
