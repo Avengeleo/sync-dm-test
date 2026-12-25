@@ -262,3 +262,38 @@ def drained_signal_http_b(im_config, offline_http_b):
         if n:
             print(f"\n[drain] 清理 B 音视频离线 {name}(clientType={ct}) {n} 条")
     return offline_http_b
+
+
+# ── 限时消息(v2.34.0)──
+
+def _ttl_conv_id(kind):
+    """限时用例的专用会话:A 是群主(社群可以是管理员),B 是普通成员。单聊不需要。"""
+    if kind == "single":
+        return None
+    name = {"group": "IM_TTL_GROUP_ID", "radio": "IM_TTL_CHANNEL_ID"}[kind]
+    v = _clean(name)
+    if not v:
+        pytest.skip(f"未配置 {name}(A 是群主或管理员、B 是普通成员),跳过")
+    return int(v)
+
+
+@pytest.fixture
+def offline_http_peer(im_config):
+    """B 的 HTTP 客户端,不影响 B 的在线状态。"""
+    if not im_config["http_base"] or not im_config["user_id2"] or not im_config["token2"]:
+        pytest.skip("缺 IM_HTTP_BASE_URL / IM_USER_ID2 / IM_TOKEN2,跳过")
+    return OfflineHttpClient(im_config["http_base"], im_config["token2"],
+                             im_config["user_id2"], im_config["http_timeout"])
+
+
+@pytest.fixture(params=["single", "group", "radio"])
+def ttl_conv(request, logged_in_client, peer_web_client, offline_http_peer):
+    """三类会话各跑一遍。进入时时长为 0,结束时恢复原来的时长。"""
+    from im_test.ttl_conv import TtlConv
+
+    conv = TtlConv(request.param, logged_in_client, peer_web_client, offline_http_peer,
+                   _ttl_conv_id(request.param))
+    original = conv.query_ttl()
+    conv.set_ttl_ok(0)
+    yield conv
+    conv.set_ttl_ok(original)

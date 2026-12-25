@@ -17,3 +17,6 @@ offline_wheels/
 *.whl
 *.zip
 *.exe
+
+# 限时消息用例留给第二天验证删除的消息
+im_test/.ttl_pending.json

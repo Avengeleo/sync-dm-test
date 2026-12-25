@@ -163,3 +163,25 @@ python -m pytest im_test/tests/security/test_login_uid.py -v
 `python -m im_test.run_security_44_45` 只调度这两项，默认没有写许可。
 它用新消息验证编辑/撤回归属，用测试 marker 验证密钥同步身份；失败不重发，
 跳过和证据不足不算通过。不会补测42/43/47，也不会启用46整改。
+
+## v2.34.0 自测:单聊在线状态、限时消息
+
+准备(值填在 `.env`):
+
+- `IM_USER_ID` / `IM_TOKEN` 是 A,`IM_USER_ID2` / `IM_TOKEN2` 是 B,互为好友。B 的真机 App、PC、H5 先退出。
+- `DM_API_TOKEN` 用 A 的 token,`DM_API_PREFIX=/api/v2`(H5 网关没有置顶接口)。
+- `IM_TTL_GROUP_ID`、`IM_TTL_CHANNEL_ID`:测试专用的群和社群,A 是群主,B 是普通成员。
+- `IM_CLIENT_TYPE=2`、`IM_CLIENT_TYPE_B=0`。
+
+```bash
+# 单聊在线状态,约 10 分钟;加 -m "not slow" 约 4 分钟
+python -m pytest dm_api_test/tests/test_14_direct_presence.py -v -rs
+# 限时消息:设置、发送、保持、旧版本、心情回应
+python -m pytest im_test/tests/test_30_ttl_set.py im_test/tests/test_31_ttl_send.py im_test/tests/test_32_ttl_keep.py im_test/tests/test_33_ttl_old_version.py im_test/tests/test_34_ttl_reaction.py -v -rs
+# 限时消息:置顶到期
+python -m pytest dm_api_test/tests/test_15_ttl_board_top.py -v -rs
+# 24 小时后:到期消息是否删除(要先跑过 test_31,且 dev 已执行 ttl-indexes.js)
+python -m pytest im_test/tests/test_35_ttl_deleted.py -v -rs
+```
+
+没填的配置对应的用例会 skip,`-rs` 会列出原因,skip 不算通过。

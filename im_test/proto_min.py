@@ -496,3 +496,105 @@ def parse_chnn_msg_by_id_resp(body):
         })
     return {"code": _first_varint(top, 1), "msgs": msgs,
             "missing": [_s(x) for x in top.get(3, [])]}
+
+
+# ── 限时消息(v2.34.0)──
+# 字段号读 im-common/proto/app/{im.pub,im.msg,im.group,im.channel}.proto 与 channelpull/pull_arg.proto 核实。
+# kind:single 单聊 / group 普通群 / radio 社群。convId 为收方视角:单聊填对方 uid。
+
+# 外层到期字段号:(expireAt, kept, noExpire)
+TTL_OUTER_FIELDS = {"single": (13, 14, 15), "group": (15, 16, 17), "radio": (18, 19, 20)}
+# 发送 ACK 字段号:(msgId, 服务器时间, errcode, expireAt)
+TTL_ACK_FIELDS = {"single": (2, 3, 4, 5), "group": (3, 4, 5, 6), "radio": (3, 4, 5, 9)}
+
+
+def with_ttl_fields(kind, body, no_expire=False, expire_at=0, kept=0):
+    """在已构造好的发送体后面补限时字段。expire_at / kept 只能由服务端写,这里用来模拟伪造。"""
+    f_exp, f_kept, f_no = TTL_OUTER_FIELDS[kind]
+    if expire_at:
+        body += _fv(f_exp, int(expire_at))
+    if kept:
+        body += _fv(f_kept, int(kept))
+    if no_expire:
+        body += _fv(f_no, 1)
+    return body
+
+
+def parse_ttl_outer(kind, body):
+    """从消息外层取 {expire_at, kept}。"""
+    f_exp, f_kept, _ = TTL_OUTER_FIELDS[kind]
+    f = decode(body)
+    return {"expire_at": f.get(f_exp, 0), "kept": f.get(f_kept, 0)}
+
+
+def parse_ttl_send_ack(kind, body):
+    f_id, f_time, f_err, f_exp = TTL_ACK_FIELDS[kind]
+    f = decode(body)
+    return {"msg_id": _s(f.get(f_id, b"")), "send_time": f.get(f_time, 0),
+            "errcode": f.get(f_err, 0), "expire_at": f.get(f_exp, 0)}
+
+
+def ttl_set_req(conv_id, ttl_sec, req_id):
+    # TtlSetReq: convId=1 ttlSec=2 reqId=3
+    return _fv(1, int(conv_id)) + _fv(2, int(ttl_sec)) + _fs(3, req_id)
+
+
+def parse_ttl_set_ack(body):
+    f = decode(body)
+    return {"conv_id": f.get(1, 0), "ttl_sec": f.get(2, 0), "req_id": _s(f.get(3, b"")),
+            "errcode": f.get(4, 0), "server_time": f.get(5, 0)}
+
+
+def msg_keep_req(conv_id, msg_id, keep, req_id):
+    # MsgKeepReq: convId=1 msgId=2 keep=3(1 保持,0 取消) reqId=4
+    return _fv(1, int(conv_id)) + _fs(2, msg_id) + _fv(3, int(keep)) + _fs(4, req_id)
+
+
+def parse_msg_keep_ack(body):
+    f = decode(body)
+    return {"conv_id": f.get(1, 0), "msg_id": _s(f.get(2, b"")), "keep": f.get(3, 0),
+            "req_id": _s(f.get(4, b"")), "errcode": f.get(5, 0)}
+
+
+def _notice_body(kind, body):
+    """社群的提示和保持事件包在 RadioChat.sContent(6) 里,单聊和普通群直接下发。"""
+    return decode(body).get(6, b"") if kind == "radio" else body
+
+
+def parse_ttl_notice(kind, body):
+    f = decode(_notice_body(kind, body))
+    return {"conv_id": f.get(1, 0), "operator_id": f.get(2, 0), "ttl_sec": f.get(3, 0),
+            "notice_id": _s(f.get(4, b"")), "msg_time": f.get(5, 0)}
+
+
+def parse_keep_notice(kind, body):
+    f = decode(_notice_body(kind, body))
+    return {"conv_id": f.get(1, 0), "msg_id": _s(f.get(2, b"")), "kept": f.get(3, 0),
+            "expire_at": f.get(4, 0), "operator_id": f.get(5, 0),
+            "notice_id": _s(f.get(6, b"")), "msg_time": f.get(7, 0)}
+
+
+def conv_ttl_req(peer_ids=(), group_ids=(), radio_ids=()):
+    # ConvTtlQueryReq: peerIds=1 groupIds=2 radioIds=3(repeated int64,服务端同时接受 packed 和非 packed)
+    out = b""
+    for fn, ids in ((1, peer_ids), (2, group_ids), (3, radio_ids)):
+        for i in ids:
+            out += _fv(fn, int(i))
+    return out
+
+
+def parse_conv_ttl_resp(body):
+    """返回 {"single": {convId: ttlSec}, "group": {...}, "radio": {...}}。"""
+    top = decode_all(body)
+    out = {}
+    for fn, kind in ((1, "single"), (2, "group"), (3, "radio")):
+        items = [decode(raw) for raw in top.get(fn, [])]
+        out[kind] = {f.get(1, 0): f.get(2, 0) for f in items}
+    return out
+
+
+def parse_chnn_ttl(raw):
+    """社群拉取返回的 ChnnChat:expireAt=19 kept=20 eventType=17(3 限时提示 / 4 保持事件)。"""
+    f = decode(raw)
+    return {"msg_id": _s(f.get(3, b"")), "event_type": f.get(17, 0),
+            "expire_at": f.get(19, 0), "kept": f.get(20, 0)}

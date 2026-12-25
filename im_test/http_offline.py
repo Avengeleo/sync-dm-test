@@ -120,3 +120,36 @@ class OfflineHttpClient:
         if r.status_code != 200:
             return r.status_code, []
         return 200, proto_min.parse_offline_signal_resp(r.content)
+
+    # ── 限时消息(v2.34.0)──
+    def conv_ttl(self, peer_ids=(), group_ids=(), radio_ids=()):
+        """批量查会话时长。返回 (code, {"single": {convId: 秒}, "group": .., "radio": ..})。"""
+        r = self._post("/offline/v1/conv_ttl", proto_min.conv_ttl_req(peer_ids, group_ids, radio_ids))
+        if r.status_code != 200:
+            return r.status_code, {}
+        return 200, proto_min.parse_conv_ttl_resp(r.content)
+
+    def ttl_by_id(self, kind, conv_id, msg_id, client_type=2):
+        """按 msgId 回源取到期字段。返回 {expire_at, kept};服务端说没有(未落库、已到期)返回 None。"""
+        if kind == "radio":
+            r = self._post("/channel/v1/msg/by_id",
+                           proto_min.chnn_msg_by_id_req(conv_id, [msg_id], client_type=client_type))
+            r.raise_for_status()
+            rows = [proto_min.parse_chnn_ttl(x) for x in proto_min.decode_all(r.content).get(2, [])]
+            return next((m for m in rows if m["msg_id"] == msg_id), None)
+        if kind == "group":
+            code, msgs, _ = self.group_msg_by_id(conv_id, [msg_id], client_type=client_type)
+        else:
+            code, msgs, _ = self.chat_msg_by_id([msg_id], client_type=client_type)
+        assert code == 200, f"{kind} 回源失败 HTTP {code}"
+        hit = next((m for m in msgs if m["msg_id"] == msg_id), None)
+        return proto_min.parse_ttl_outer(kind, hit["data"]) if hit else None
+
+    def channel_events(self, chnn_id, client_type=0, count=50):
+        """社群最新 count 条,带 event_type / expire_at / kept。client_type 决定是否过版本门。"""
+        r = self._post("/channel/v1/offlineMessages",
+                       proto_min.pull_chnn_message_req(self.user_id, chnn_id, count=count,
+                                                       client_type=client_type))
+        if r.status_code != 200:
+            return r.status_code, []
+        return 200, [proto_min.parse_chnn_ttl(x) for x in proto_min.decode_all(r.content).get(2, [])]

@@ -264,3 +264,101 @@ class ImWsClient:
             return False
         except (TimeoutError, websocket.WebSocketTimeoutException):
             return True
+
+    # ── 限时消息(v2.34.0)── kind:single / group / radio
+    def ttl_set(self, kind, conv_id, ttl_sec):
+        """设置会话时长,返回 ACK {errcode, conv_id, ttl_sec, req_id, server_time}。"""
+        cmd = TTL_CMDS[kind]
+        req_id = uuid.uuid4().hex
+        self._send(cmd["set"], proto_min.ttl_set_req(conv_id, ttl_sec, req_id))
+        ack = proto_min.parse_ttl_set_ack(self._recv_stash(cmd["set_ack"]))
+        assert ack["req_id"] == req_id, f"ACK 的 reqId 不一致:{ack}"
+        return ack
+
+    def msg_keep(self, kind, conv_id, msg_id, keep):
+        """保持(1)或取消保持(0),返回 ACK。"""
+        cmd = TTL_CMDS[kind]
+        req_id = uuid.uuid4().hex
+        self._send(cmd["keep"], proto_min.msg_keep_req(conv_id, msg_id, keep, req_id))
+        ack = proto_min.parse_msg_keep_ack(self._recv_stash(cmd["keep_ack"]))
+        assert ack["req_id"] == req_id, f"ACK 的 reqId 不一致:{ack}"
+        return ack
+
+    def send_ttl_chat(self, kind, conv_id, content, msg_id=None, msg_type=None,
+                      opposite=False, **ttl_fields):
+        """发普通消息,返回 {errcode, msg_id, send_time, expire_at}。
+        ttl_fields 见 proto_min.with_ttl_fields;opposite=True 发单聊的自己那份副本(4113)。"""
+        msg_id = msg_id or uuid.uuid4().hex
+        if kind == "single":
+            body = proto_min.mes_chat(conv_id, msg_id, content, msg_type or 1)
+        elif kind == "group":
+            body = proto_min.mes_grp_chat(conv_id, msg_id, content, msg_type or 5)
+        else:
+            body = proto_min.radio_chat(conv_id, msg_id, content)
+        cmd = TTL_CMDS[kind]
+        self._send(SINGLE_CHAT_OPPOSITE if opposite else cmd["chat"],
+                   proto_min.with_ttl_fields(kind, body, **ttl_fields))
+        return proto_min.parse_ttl_send_ack(kind, self._recv_stash(cmd["chat_ack"]))
+
+    def _recv_stash(self, cmd, timeout=None):
+        """同 _recv_until,但途中的其它帧先存着,之后还能收到。
+        提示和 ACK 走不同链路,提示先到时不能被等 ACK 的循环丢掉。"""
+        stash = self.__dict__.setdefault("_stash", [])
+        for i, (c, body) in enumerate(stash):
+            if c == cmd:
+                del stash[i]
+                return body
+        deadline = time.time() + (timeout or self.timeout)
+        while time.time() < deadline:
+            self.ws.settimeout(max(0.1, deadline - time.time()))
+            try:
+                data = self.ws.recv()
+            except (websocket.WebSocketTimeoutException, TimeoutError):
+                continue
+            if isinstance(data, str) or not data:
+                continue
+            c, body = frame.parse_frame(data)
+            if c == cmd:
+                return body
+            stash.append((c, body))
+        raise TimeoutError(f"未在 {timeout or self.timeout}s 内收到 cmd=0x{cmd:04x}")
+
+    def recv_match(self, cmd, parse, match, timeout=15):
+        """收下行,直到 match(parse(body)) 为真。不符合的同类帧跳过,超时返回 None。"""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                got = parse(self._recv_stash(cmd, max(0.1, deadline - time.time())))
+            except TimeoutError:
+                return None
+            if match(got):
+                return got
+        return None
+
+    def stashed_cmds(self):
+        """已经收到、还没取走的命令号。"""
+        return {c for c, _ in self.__dict__.get("_stash", [])}
+
+
+SINGLE_CHAT_OPPOSITE = 0x1011  # 4113:单聊发给自己其他端的那份副本
+
+TTL_CMDS = {
+    "single": {"chat": SINGLE_CHAT, "chat_ack": SINGLE_CHAT_ACK, "deliver": SINGLE_DELIVER,
+               "set": 0x1239, "set_ack": 0x123A, "notice": 0x123B,
+               "keep": 0x123C, "keep_ack": 0x123D, "keep_notice": 0x123E,
+               "reaction_deliver": SINGLE_REACTION_DELIVER},
+    "group": {"chat": GROUP_CHAT, "chat_ack": GROUP_CHAT_ACK, "deliver": GROUP_DELIVER,
+              "set": 0x2009, "set_ack": 0x200A, "notice": 0x200B,
+              "keep": 0x200C, "keep_ack": 0x200D, "keep_notice": 0x200E,
+              "reaction_deliver": GROUP_REACTION_DELIVER},
+    "radio": {"chat": RADIO_CHAT, "chat_ack": RADIO_CHAT_ACK, "deliver": RADIO_DELIVER,
+              "set": 0x3215, "set_ack": 0x3216, "notice": 0x3217,
+              "keep": 0x3218, "keep_ack": 0x3219, "keep_notice": 0x321A,
+              "reaction_deliver": RADIO_REACTION_DELIVER},
+}
+ERR_CHAT_PARAMETER = 0x8203
+ERR_TTL_NO_PERMISSION = 0x8226
+ERR_TTL_INVALID_DURATION = 0x8227
+ERR_TTL_MSG_EXPIRED = 0x8229       # 已到期和查不到都用这个
+ERR_TTL_BURN_CANNOT_KEEP = 0x822A
+ERR_TTL_NOT_TTL_MSG = 0x822B
