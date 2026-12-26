@@ -170,3 +170,8 @@ python -m pytest im_test/tests/security/test_login_uid.py -v
 仅dev专用账号与显式许可允许执行85/86，92仅扫描本地robot-srv日志导出。
 配置、阶段命令及云主机执行范围见 [IM安全回归85-86-92](docs/IM安全回归85-86-92.md)。
 禁言继续待核实，不纳入通过数；不运行其他漏洞的测试，不向main提交或推送。
+
+## 安全报告 r3 自测（dm-im + open-api）
+
+配置、运行命令和给 Cursor 的执行任务见 [安全报告 r3 自测](docs/IM安全回归r3.md)，
+统一用 `python -m im_test.run_security_r3` 运行，跳过不算通过。
