@@ -42,6 +42,7 @@ def load_p2_config(environ=None):
         p2_rate=integer("IM_SECURITY_P2_CMD_LIMIT_RATE"),
         p2_rate_close=env.get("IM_SECURITY_P2_CMD_LIMIT_CLOSE") == "1",
         p2_log_manifest=env.get("IM_SECURITY_P2_SQL_MANIFEST", ""),
+        r3_channel=integer("IM_SECURITY_R3_CHANNEL_ID"),
     )
     return config
 

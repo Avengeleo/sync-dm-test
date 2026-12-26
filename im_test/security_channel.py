@@ -22,6 +22,9 @@ class ChannelMessage:
     content: bytes = field(repr=False)
     index: str = field(repr=False)
     event_type: int = 0
+    from_id: int = 0
+    operation: int = 0  # 0=未撤回 1=管理员撤回 2=本人撤回
+    is_edit: int = 0
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,9 @@ def _message(raw):
         content=_one(fields, 6, b""),
         index=_string(_one(fields, 8, b"")),
         event_type=_one(fields, 17, 0),
+        from_id=_one(fields, 1, 0),
+        operation=_one(fields, 11, 0),
+        is_edit=_one(fields, 15, 0),
     )
     if message.channel_id <= 0 or not message.msg_id:
         raise ChannelRequestError("频道消息缺少有效频道或消息 ID")

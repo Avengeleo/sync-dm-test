@@ -45,9 +45,9 @@ class Live:
     def idle(self):
         idle_accounts(self.config, "85")
 
-    def session(self, suffix):
+    def session(self, suffix, client_type=2):
         c = self.config
-        return WireSession(c["ws_url"], c["user_id" + suffix], c["token" + suffix], client_type=2,
+        return WireSession(c["ws_url"], c["user_id" + suffix], c["token" + suffix], client_type=client_type,
                            timeout=c["timeout"], app_version=c["app_version"])
 
     def queue(self, suffix, version):

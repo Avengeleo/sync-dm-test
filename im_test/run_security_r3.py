@@ -15,12 +15,15 @@ from dotenv import dotenv_values
 
 from im_test.run_security_44_45 import SecurityRunError, _safe_deployment, summarize_junit
 from im_test.security_r3 import CASES as IM_CASES
+from im_test.security_r3_identity import CASES as IDENTITY_CASES
 from im_test.security_r3_openapi import CASES as OPENAPI_CASES
 
 ROOT = Path(__file__).resolve().parents[1]
 NODES = {
     "im": [(case, "im_test/tests/security/test_r3_im.py::test_im[%s-%s]" % (case, version)) for case, version in IM_CASES],
     "openapi": [(case, "im_test/tests/security/test_r3_openapi.py::test_openapi[%s]" % case) for case in OPENAPI_CASES],
+    "identity": [(case, "im_test/tests/security/test_r3_im.py::test_identity[%s-%s]" % (case, version))
+                 for case, version in IDENTITY_CASES],
 }
 
 

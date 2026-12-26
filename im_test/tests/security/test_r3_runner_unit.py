@@ -48,7 +48,8 @@ def test_child_environment_only_uses_the_given_file(tmp_path):
 
 
 @pytest.mark.parametrize("suite,case,count", (
-    ("all", None, 23), ("im", None, 15), ("openapi", None, 8),
+    ("all", None, 37), ("im", None, 15), ("openapi", None, 8), ("identity", None, 14),
+    ("identity", "call_token_agora", 2), ("identity", "channel_forged_edit", 1),
     ("im", "kick_other_uid", 2), ("im", "chat_cancel", 1), ("openapi", "login_lock", 1),
 ))
 def test_selected_scope_is_exact(tmp_path, suite, case, count):
@@ -90,5 +91,7 @@ def test_live_entries_skip_without_configuration(monkeypatch):
     request = SimpleNamespace(node=SimpleNamespace(user_properties=[]))
     with pytest.raises(pytest.skip.Exception):
         test_r3_im.test_im("chat_cancel", "v1", request)
+    with pytest.raises(pytest.skip.Exception):
+        test_r3_im.test_identity("read_sync_call", "v1", request)
     with pytest.raises(pytest.skip.Exception):
         test_r3_openapi.test_openapi("app_read", request)
