@@ -12,7 +12,7 @@ from im_test.tests.security.test_p2_group_unit import config
 
 def cfg(kind="ws"):
     result = config()
-    result.update(p2_transport=kind, tcp_url="tcp://unit.invalid:1234", p2_frame_limit=64, p2_rate=2)
+    result.update(p2_transport=kind, tcp_url="tcp://unit.invalid:1234", p2_frame_limit=64, p2_rate=2, p2_rate_close=True)
     return result
 
 
@@ -152,3 +152,23 @@ def test_missing_compression_negotiation_blocks_before_login(monkeypatch):
         with gw.ProbeConnection(cfg(), compressed=True):
             pytest.fail("unnegotiated compression must not run")
     assert conn.closed
+
+
+class _StillOpen(Connection):
+    """限速只记日志：连接不断开，每个心跳都有回应。"""
+    def receive(self):
+        self.replied = getattr(self, "replied", 0) + 1
+        return 2, b"", self.replied, frame.FLAGS, frame.APPID
+
+
+def test_rate_defaults_to_log_only_and_connection_keeps_answering():
+    config = cfg(); config["p2_rate_close"] = False
+    result = gw.run_gateway_case(config, "rate", connection_factory=_StillOpen, preflight=lambda *_: None)
+    assert result == {"evidence": "authenticated_heartbeat_burst_kept_open", "sent_packets": 7}
+    with pytest.raises(P2Error):  # 默认配置下断开就是误伤
+        gw.run_gateway_case(config, "rate", connection_factory=Connection, preflight=lambda *_: None)
+
+
+def test_rate_close_mode_rejects_a_connection_that_stays_open():
+    with pytest.raises(P2Error):
+        gw.run_gateway_case(cfg(), "rate", connection_factory=_StillOpen, preflight=lambda *_: None)

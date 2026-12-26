@@ -76,10 +76,11 @@ def chat_body(sender, group, msg_id):
 
 def group_ack(event, actor, group, msg_id, code):
     require(event is not None, "未收到明确群操作 ACK；不重发")
-    parsed = fields(event.body, {1: 0, 2: 0, 3: 2, 4: 0, 5: 0})
+    parsed = fields(event.body, {1: 0, 2: 0, 3: 2, 4: 0, 5: 0, 6: 0})  # 6=限时消息到期时间
     require(one(parsed, 1) == actor and one(parsed, 2) == group and text(parsed, 3) == msg_id,
             "群操作 ACK 账号、群或消息 ID 不匹配")
-    require(one(parsed, 5) == code, "群操作未返回预期明确业务码")
+    codes = code if isinstance(code, tuple) else (code,)
+    require(one(parsed, 5) in codes, "群操作未返回预期明确业务码")
 
 
 def poll(read, ready, config, clock, sleep):
@@ -143,7 +144,9 @@ def run_group_case(config, case, *, session_factory=WireSession, store_factory=G
             body = p._fv(1, target_group) + p._fv(2, a) + p._fs(3, original)
             event = sessions[actor].request(CANCEL, body, CANCEL_ACK)
             denied = case in ("forged_sender_cancel", "cross_group_cancel")
-            group_ack(event, b if actor else a, target_group, original, FORBIDDEN if denied else NON_ERR)
+            # 目标群查不到原消息时，group-srv 先受理，由 group-job 按序校验后丢弃，只看最终数据。
+            expected = (NON_ERR, FORBIDDEN) if case == "cross_group_cancel" else FORBIDDEN if denied else NON_ERR
+            group_ack(event, b if actor else a, target_group, original, expected)
             if denied:
                 stable(lambda: row(observer, original), before, clock, sleep)
                 if other_control:

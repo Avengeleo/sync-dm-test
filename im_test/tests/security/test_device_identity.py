@@ -96,9 +96,9 @@ def _kick_case(config, version, phase, request):
     result = _invoke(a.kick, config["device_token2"] if forged else config["device_token"],
                      body_user_id=b.user_id if forged else a.user_id, client_type=2,
                      version=version, confirm=True)
-    _invoke(result.require_success)
+    _invoke(result.require_denied if forged else result.require_success)
 
-    # 负向也可能按绑定后的 A UID 踢掉 A 自己，因此后续只使用独立 A 观察凭证。
+    # 后续只使用独立 A 观察凭证，本人踢设备后 A 的目标凭证可能失效。
     # 每次 B 观察都同时验证其目标登录 token 仍能通过当前鉴权，不能仅看残留记录。
     observe_until = time.monotonic() + 2
     deadline = time.monotonic() + max(3, min(10, config["timeout"]))
@@ -115,7 +115,9 @@ def _kick_case(config, version, phase, request):
             break
         _check(now < deadline, "A 本人正常踢设备后，独立观察端仍看到目标在线")
         time.sleep(0.25)
-    if not forged:
+    if forged:
+        _check(not a_removed, "被拒绝的踢设备请求仍踢掉了 A 自己的设备")
+    else:
         _check(a_removed, "A 本人正常踢设备没有移除专用目标")
 
 

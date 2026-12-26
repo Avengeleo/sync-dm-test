@@ -160,6 +160,22 @@ class ProbeConnection:
         raise P2Error("V86 未得到匹配正控响应")
 
 
+def _rate_kept_open(conn, sent, elapsed):
+    """cmdLimitClose 默认关闭：超限只记日志，每个心跳仍要得到回应，连接不断开。"""
+    if elapsed >= 1:
+        raise P2Blocked("本次发包未在1秒内形成超额突发；不自动加压或重跑")
+    last = conn.send(1)
+    try:
+        for _ in range(sent + 128):
+            event = conn.receive()
+            require(event[0] == 2, "限速阶段出现非心跳事件")
+            if event[2] == last:
+                return {"evidence": "authenticated_heartbeat_burst_kept_open", "sent_packets": last}
+    except (Closed, socket.timeout, TimeoutError, websocket.WebSocketTimeoutException):
+        raise P2Error("cmdLimitClose 未开启，超限后连接被断开或不再回应") from None
+    raise P2Error("超限后未收到最后一个心跳的回应")
+
+
 def run_gateway_case(config, case, *, connection_factory=ProbeConnection, preflight=idle_accounts, clock=time.monotonic):
     require_live(config, "86")
     require(case in CASES, "未知 V86 阶段")
@@ -188,6 +204,9 @@ def run_gateway_case(config, case, *, connection_factory=ProbeConnection, prefli
             except (ConnectionResetError, BrokenPipeError, websocket.WebSocketConnectionClosedException):
                 closed = True
             elapsed = clock() - begin
+            if not config["p2_rate_close"]:
+                require(not closed, "cmdLimitClose 未开启，超限却断开了连接")
+                return _rate_kept_open(conn, sent, elapsed)
             require(sent > config["p2_rate"], "连接在达到限速预算前中断；不能证明限速")
             if elapsed >= 1:
                 raise P2Blocked("本次发包未在1秒内形成超额突发；不自动加压或重跑")

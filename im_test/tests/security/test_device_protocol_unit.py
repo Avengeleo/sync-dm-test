@@ -129,7 +129,9 @@ class Backend:
         if auth in self.revoked:
             return Response(b"expired", status=401)
         if url.endswith("kick/user_device"):
-            target = body_uid if self.mode == "vulnerable" else uid
+            if self.mode != "vulnerable" and body_uid != uid:
+                return Response(proto_min._fv(1, 403), status=403)
+            target = body_uid
             self.alive[target] = False
             self.revoked.add("a-target" if target == 7 else "b-target")
             return Response(proto_min._fv(1, 200))
@@ -191,7 +193,7 @@ def test_kick_phase_requires_B_token_health_and_own_positive_removal(monkeypatch
     config = _config()
     config["device_kick_phase"] = phase
     cases._kick_case(config, "v1", phase, Request())
-    assert backend.alive == {7: False, 8: True}
+    assert backend.alive == {7: phase == "forged_uid", 8: True}
     kicks = [kwargs for url, kwargs in backend.calls if url.endswith("kick/user_device")]
     assert len(kicks) == 1
     fields = proto_min.decode(kicks[0]["data"])
@@ -202,7 +204,7 @@ def test_kick_phase_requires_B_token_health_and_own_positive_removal(monkeypatch
 def test_forged_kick_that_revokes_B_credential_is_a_failure(monkeypatch):
     backend = Backend("vulnerable")
     monkeypatch.setattr(security_device.requests, "post", backend.post)
-    with pytest.raises(pytest.fail.Exception, match="HTTP 非 200"):
+    with pytest.raises(pytest.fail.Exception, match="未明确拒绝"):
         cases._kick_case(_config(), "v1", "forged_uid", Request())
 
 

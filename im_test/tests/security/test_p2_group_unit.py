@@ -68,7 +68,9 @@ class Network:
                         for key in list(network.rows):
                             if key[1] == message:
                                 del network.rows[key]
-                    code = g.NON_ERR if allowed else g.FORBIDDEN
+                    # 目标群里查不到原消息时，group-srv 先受理，由 group-job 按序校验后丢弃
+                    deferred = group != source_group and network.mode != "strict_cross_group"
+                    code = g.NON_ERR if allowed or deferred else g.FORBIDDEN
                 elif command == g.READ:
                     actor = packet[1] if network.mode == "body_uid" else owner
                     key = actor, packet[2].decode()
@@ -109,6 +111,7 @@ def test_cross_group_requires_positive_control_in_both_groups():
         run("cross_group_cancel", Network("cross_group"))
     net, ids = run("cross_group_cancel")
     assert {group for _, group in net.sources.values()} == {33, 44} and len(ids) == 2
+    run("cross_group_cancel", Network("strict_cross_group"))
 
 
 @pytest.mark.parametrize("case", ("ack_chat", "read_sync"))

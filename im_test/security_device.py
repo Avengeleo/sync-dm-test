@@ -80,6 +80,11 @@ class DeviceKickReply:
             raise DeviceRequestError("踢设备未返回有效网关业务成功码")
         return self
 
+    def require_denied(self):
+        if self.http_status != 403 or self.code != 403:
+            raise DeviceRequestError("目标账号不是本人时，踢设备未明确拒绝（应为 HTTP 403）")
+        return self
+
 
 @dataclass(frozen=True)
 class PushTokenSyncAck:
@@ -200,7 +205,7 @@ class SecurityDeviceClient:
         self.timeout = timeout
         self._post = post or requests.post
 
-    def _request(self, version, endpoint, body, parse):
+    def _request(self, version, endpoint, body, parse, statuses=(200,)):
         if version not in ("v1", "v2"):
             raise DeviceRequestError("设备接口仅支持 v1 / v2")
         try:
@@ -213,7 +218,7 @@ class SecurityDeviceClient:
             )
         except Exception:
             raise DeviceRequestError("设备接口传输失败；未获得有效业务响应") from None
-        if response.status_code != 200:
+        if response.status_code not in statuses:
             raise DeviceRequestError("设备接口 HTTP 非 200；不能作为鉴权隔离通过")
         content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type not in ("application/x-protobuf", "application/protobuf"):
@@ -230,10 +235,11 @@ class SecurityDeviceClient:
         if confirm is not True:
             raise DeviceRequestError("踢设备是写操作，必须显式确认专用目标设备")
         uid = self.user_id if body_user_id is None else body_user_id
-        if not _uid(uid) or client_type not in (0, 1, 2) or not isinstance(device_token, str) or not device_token:
+        # body_user_id=0 表示不填目标账号，用来验证服务端拒绝。
+        if (uid != 0 and not _uid(uid)) or client_type not in (0, 1, 2) or not isinstance(device_token, str) or not device_token:
             raise DeviceRequestError("踢设备请求参数不合法")
         body = proto_min._fv(1, uid) + proto_min._fv(2, client_type) + proto_min._fs(3, device_token)
-        return self._request(version, "kick/user_device", body, parse_device_kick)
+        return self._request(version, "kick/user_device", body, parse_device_kick, (200, 403))
 
 
 def build_push_sync_frame(user_id, push_type, token, token_type=0, seq=1):

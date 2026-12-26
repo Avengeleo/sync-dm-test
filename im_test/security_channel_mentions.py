@@ -151,7 +151,7 @@ def _login_ack(body, user_id):
 
 
 def _radio_ack(body, user_id, channel_id, msg_id):
-    fields = _fields(body, {1: 0, 2: 0, 3: 2, 4: 0, 5: 0, 6: 2, 7: 0})
+    fields = _fields(body, {1: 0, 2: 0, 3: 2, 4: 0, 5: 0, 6: 2, 7: 0, 8: 0, 9: 0})  # 8=seq 9=expireAt
     if (fields.get(1) != user_id or fields.get(2) != channel_id
             or _string(fields, 3) != msg_id or fields.get(5) != NON_ERR
             or not isinstance(fields.get(4), int) or fields[4] <= 0):

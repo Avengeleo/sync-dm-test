@@ -37,7 +37,7 @@ CASES = (
 )
 
 _CHAT_SCHEMA = {1: 0, 2: 0, 3: 2, 4: 0, 5: 0, 6: 0, 7: 2,
-                10: 2, 11: 2, 12: 2}
+                10: 2, 11: 2, 12: 2, 13: 0, 14: 0, 15: 0}  # 13~15 限时消息
 _OFFLINE_SCHEMA = {1: 0, 2: 2, 3: 2, 4: 0, 5: 0, 6: 0,
                    7: 0, 8: 2, 9: 0, 10: 0}
 
@@ -213,7 +213,7 @@ class MutationHttpClient:
 def require_ack(event, user_id, msg_id, command, expected):
     if event is None or event.command != command:
         raise MessageMutationError("Vuln44 未收到匹配的明确操作 ACK")
-    schema = {1: 0, 2: 2, 3: 0, 4: 0} if command == CHAT_ACK else {1: 0, 2: 2, 3: 0}
+    schema = {1: 0, 2: 2, 3: 0, 4: 0, 5: 0} if command == CHAT_ACK else {1: 0, 2: 2, 3: 0}
     parsed = fields(event.body, schema)
     code = one(parsed, 4 if command == CHAT_ACK else 3, 0)
     if one(parsed, 1, 0) != user_id or text(parsed, 2) != msg_id:

@@ -40,6 +40,7 @@ def load_p2_config(environ=None):
         p2_transport=env.get("IM_SECURITY_P2_TRANSPORT", ""),
         p2_frame_limit=integer("IM_SECURITY_P2_MAX_FRAME_BYTES"),
         p2_rate=integer("IM_SECURITY_P2_CMD_LIMIT_RATE"),
+        p2_rate_close=env.get("IM_SECURITY_P2_CMD_LIMIT_CLOSE") == "1",
         p2_log_manifest=env.get("IM_SECURITY_P2_SQL_MANIFEST", ""),
     )
     return config
